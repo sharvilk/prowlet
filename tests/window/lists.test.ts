@@ -546,7 +546,10 @@ describe("a group's page", () => {
     }
     const doc = needsDoc({ rows: [waiting(1, { group: 'blockers', top })] })
     const view = lists.needsYouView(doc, NOW)
-    assert.match(view.map(textOf).join('|'), /Not in the changed files: docs\/guide\.md/)
+    assert.match(
+      view.map(textOf).join('|'),
+      /The file it names is not among the changed files: docs\/guide\.md/,
+    )
   })
 
   it('says in the preview how a finding outside the changed files goes away', () => {
@@ -556,7 +559,7 @@ describe("a group's page", () => {
       outside: { exists: false },
     })
     const text = lists.groupPageView(doc, NOW).map(textOf).join('|')
-    assert.match(text, /No such file at this commit: /)
+    assert.match(text, /The file it names is not in this commit: /)
     assert.match(text, /It clears when the file is changed/)
   })
 

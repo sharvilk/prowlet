@@ -1741,18 +1741,19 @@ describe('a finding outside the changed files', () => {
     const card = pull.findingCard(
       finding({ file: 'docs/guide.md', line: null, outside: { exists: true } }),
     )
-    const where = nodesOf([card], (n) => n.attrs['class'] === 'where')
-    assert.deepEqual(where.map(textOf), ['Not in the changed files: docs/guide.md'])
+    // no words stand where a path would; a sentence under the finding says it
+    assert.equal(nodesOf([card], (n) => n.attrs['class'] === 'where').length, 0)
+    assert.match(textOf(card), /The file it names is not among the changed files: docs\/guide\.md/)
     const other = pull.findingCard(
       finding({ alsoAt: [{ file: 'docs/guide.md', line: null, outside: { exists: false } }] }),
     )
-    assert.match(textOf(other), /Also found at No such file at this commit: docs\/guide\.md/)
+    assert.match(textOf(other), /Also found at docs\/guide\.md \(not in this commit\)/)
   })
 
   it('shows a hostile path as text only', () => {
     const file = 'docs/<img src=x onerror=alert(1)>.md'
     const card = pull.findingCard(finding({ file, line: null, outside: { exists: true } }))
-    assert.match(textOf(card), /Not in the changed files: docs\/<img/)
+    assert.match(textOf(card), /The file it names is not among the changed files: docs\/<img/)
     assert.equal(nodesOf([card], (n) => n.tag === 'img' || n.tag === 'a').length, 0)
   })
 })
@@ -1762,8 +1763,8 @@ describe('what a finding outside the changed files says of its file', () => {
     textOf(pull.findingCard(finding({ file: 'docs', line: null, outside })))
 
   it('names a folder or a missing file, and says how the finding goes away', () => {
-    assert.match(card({ exists: false }), /No such file at this commit: docs/)
-    assert.match(card({ exists: false, folder: true }), /A folder, not a file: docs/)
+    assert.match(card({ exists: false }), /The file it names is not in this commit: docs/)
+    assert.match(card({ exists: false, folder: true }), /It names a folder, not a file: docs/)
     assert.match(card({ exists: true }), /It clears when the file is changed/)
     assert.doesNotMatch(textOf(pull.findingCard(finding())), /It clears when/)
   })

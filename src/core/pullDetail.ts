@@ -132,6 +132,8 @@ export type PullDetail = {
   counts: Record<string, number>
   /** The standing findings that stop an approval in every mode: blockers and majors, a question of that rating included. */
   blocking: { blocker: number; major: number }
+  /** How many of `blocking` are questions, so no sentence calls a question a blocker or a major finding. */
+  blockingQuestions: { blocker: number; major: number }
   /** How many findings the owner has dismissed since the review. */
   dismissed: number
   findingsCut: boolean
@@ -425,6 +427,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     findings: listed,
     counts: standing.standing,
     blocking: standing.blocking,
+    blockingQuestions: standing.blockingQuestions,
     dismissed: standing.dismissed,
     findingsCut: record.findings.length > DETAIL_FINDINGS,
     passes,

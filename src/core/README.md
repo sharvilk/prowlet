@@ -7904,9 +7904,11 @@ time, adds "An earlier review, on commit abc1234, was posted." or, for an approv
 abc1234, was withdrawn."; an outcome newer than the record is never called earlier. It is null after a posted Comment. The counts are `detail.counts`:
 the findings that stand (folded ones once, a question as a question, a refuted or dismissed finding never), the same numbers as the header strip
 and the outcome line, which both read them, and as every other count of a review's findings (home, lists, the terminal, the menu bar, notices
-and the webhook): `countsOf` in the publish step leaves a refuted finding out for every kind of review; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) feeds
-both the outcome line's "Not approved: N blockers" and `approval` ("The 1 major would have stopped an approval too."), so the two cannot
-disagree. Minors alone give no approval row: the limit for them depends on settings the record does not hold. `todo` asks for an escape (`\uFEFF`)
+and the webhook): `countsOf` in the publish step leaves a refuted finding out for every kind of review; `detail.blocking` (`{ blocker, major }`, the standing ones and the questions of that rating) and
+`detail.blockingQuestions` (how many of those are questions) feed both the outcome line's "Not approved: N blockers" and `approval`, so the
+two cannot disagree, and neither calls a question a blocker or a major: "The 1 major would have stopped an approval too.", "8 of the 51
+questions are serious and would have stopped an approval too.", or both ("The 1 blocker would have stopped an approval too, and so would 2 of
+the 5 questions, which are serious."); the line says "Not approved: 1 serious question". Minors alone give no approval row: the limit for them depends on settings the record does not hold. `todo` asks for an escape (`\uFEFF`)
 only for a hidden character in a source line, to remove it for one in a title, description, commit message or file name, to reword it for a
 phrase, and is null otherwise. `again` is "The new review reads the same commit, so expect the same stop, unless PRowlet was updated since."
 while a job of the same commit, other than the one that made the record, is queued, in the backlog or running and the last stop was the scan (it

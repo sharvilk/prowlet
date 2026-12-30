@@ -2250,6 +2250,18 @@ export function scrollKey(key, shift, height) {
   return by[key] ?? null
 }
 
+/** What the reviewed commit has at a place the review's diff did not change. */
+export const outsideWords = (outside) => {
+  if (outside.exists) return 'not among the changed files'
+  return outside.folder ? 'a folder, not a file' : 'not in this commit'
+}
+
+/** The sentence under a finding whose file the review's diff did not change. */
+export const outsideSentence = (outside, file) => {
+  if (outside.folder && !outside.exists) return `It names a folder, not a file: ${file}`
+  return `The file it names is ${outsideWords(outside)}: ${file}`
+}
+
 /** What the page writes on a history entry it has shown. */
 export const SEEN_ENTRY = Object.freeze({ seen: true })
 

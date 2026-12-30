@@ -31,6 +31,7 @@ import {
   shortFigure,
   shortWhy,
   ownerless,
+  outsideSentence,
 } from './render.js'
 import { icon } from './icons.js'
 import { banner, columns, findingsMark, pageHead, strip, valueBar, emptyList } from './parts.js'
@@ -253,13 +254,12 @@ function repoChips(doc, ui) {
 const OUTSIDE_CLEARS =
   'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
 
+/** "file:line" of a finding, or its file; a sentence for a file the review's diff did not change. A row has one line. */
 const where = (finding) => {
   if (finding.line !== null) return `${finding.file}:${finding.line}`
-  if (finding.outside === undefined) return finding.file
-  if (finding.outside.exists) return `Not in the changed files: ${finding.file}`
-  return finding.outside.folder
-    ? `A folder, not a file: ${finding.file}`
-    : `No such file at this commit: ${finding.file}`
+  return finding.outside === undefined
+    ? finding.file
+    : outsideSentence(finding.outside, finding.file)
 }
 
 /** What a draft's worst finding is (severity, title and where), or the reason the item needs you. */
@@ -766,9 +766,14 @@ function findingBlock(finding) {
       { class: 'pf-h' },
       marker(severityMarker(finding.severity)),
       h('span', { class: 'pf-sev' }, severityWord(finding.severity)),
-      h('span', { class: 'mono pf-where' }, where(finding)),
+      finding.outside !== undefined && finding.line === null
+        ? null
+        : h('span', { class: 'mono pf-where' }, where(finding)),
     ),
     h('p', { class: 'pf-title' }, finding.title),
+    finding.outside === undefined || finding.line !== null
+      ? null
+      : h('p', { class: 'pf-by' }, where(finding)),
     finding.lens === '' ? null : h('p', { class: 'pf-by' }, `Found by ${finding.lens}`),
     finding.outside === undefined ? null : h('p', { class: 'pf-by' }, OUTSIDE_CLEARS),
   )

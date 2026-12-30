@@ -39,6 +39,8 @@ export type PostedView = {
   standing: Record<string, number>
   /** How many standing findings stop an approval in every mode: a blocker or a major, a question of that rating included. */
   blocking: { blocker: number; major: number }
+  /** How many of `blocking` are questions (unsure findings of that rating) and not findings. */
+  blockingQuestions: { blocker: number; major: number }
   /** How many findings the owner dismissed since the review. */
   dismissed: number
   byId: ReadonlyMap<string, PostedFinding>
@@ -148,6 +150,10 @@ export function postedView(
     blocking: {
       blocker: stops.filter((i) => i.severity === 'blocker').length,
       major: stops.filter((i) => i.severity === 'major').length,
+    },
+    blockingQuestions: {
+      blocker: result.lists.questions.filter((i) => i.severity === 'blocker').length,
+      major: result.lists.questions.filter((i) => i.severity === 'major').length,
     },
     dismissed: gone.filter((f) => f.dismissed === true).length,
     byId,
