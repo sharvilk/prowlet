@@ -168,6 +168,24 @@ a.pbtn {
   width: 100%;
   overflow-wrap: anywhere;
 }
+/* What a row's sentence goes on to say: "More" stands at the end of its line, and opens the clauses under it */
+.act-more,
+.act-more > summary {
+  display: inline;
+}
+.act-more > summary {
+  margin-left: var(--space-6);
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.act-more > ul {
+  margin: var(--space-4) 0 0;
+  padding-left: var(--space-20);
+  color: var(--text-2);
+}
 .act-row.hold td:first-child {
   box-shadow: inset 3px 0 0 var(--amber);
 }

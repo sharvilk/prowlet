@@ -1272,6 +1272,12 @@ export type ActivityRow = {
   detail: string
 }
 
+/**
+ * The longest history sentence a reply carries. A review's line holds every fact about it, which is longer than a
+ * notice: what is cut off here could not be read anywhere in the window.
+ */
+export const HISTORY_DETAIL_MAX = 2000
+
 /** The newest `limit` history rows, newest first. */
 export function activityView(events: readonly StoredEvent[], limit: number): ActivityRow[] {
   return [...events]
@@ -1284,7 +1290,7 @@ export function activityView(events: readonly StoredEvent[], limit: number): Act
       repo: e.repo,
       number: e.number,
       headSha: e.headSha,
-      detail: cleanText(e.detail, MAX_SUMMARY_CHARS),
+      detail: cleanText(e.detail, HISTORY_DETAIL_MAX),
     }))
 }
 
