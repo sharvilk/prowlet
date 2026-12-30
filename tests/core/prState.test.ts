@@ -8,7 +8,12 @@ import { describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { renderPrStateLines, stateNotes } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
-import { MAX_LIST_PAGES, readPrState } from '../../src/core/prStateReader.js'
+import {
+  headAgeOf,
+  MAX_LIST_PAGES,
+  NEW_HEAD_WAIT_MS,
+  readPrState,
+} from '../../src/core/prStateReader.js'
 import { json } from '../fake-github.js'
 import {
   HEAD,
@@ -720,5 +725,84 @@ describe('the notes that stop an approval', () => {
       const text = stateNotes({ ...clear, behind: true }).map((n) => n.because ?? '')
       assert.ok(!text.some((t) => t.includes('needs it up to date')))
     })
+  })
+})
+
+// A head with nothing on it, where no check is required. `base` is what the base branch's newest commit has.
+//
+// | head has   | head seen       | base has        | checks read     | extra reads |
+// | ---------- | --------------- | --------------- | --------------- | ----------- |
+// | nothing    | under 10 min    | a check run     | pending         | 1           |
+// | nothing    | under 10 min    | a status        | pending         | 2           |
+// | nothing    | under 10 min    | unreadable      | pending         | 1           |
+// | nothing    | under 10 min    | nothing         | none_required   | 2           |
+// | nothing    | 10 min or more  | a check run     | none_required   | 0           |
+// | a check    | under 10 min    | a check run     | passing or not  | 0           |
+describe('a head no check has reported on yet', () => {
+  const none = { runs: runsOf(), status: statusesOf() }
+  const cases = [
+    [
+      'a base with a check run',
+      0,
+      none,
+      runsOf(run('ci', 'completed', 'success', 1)),
+      statusesOf(),
+      'pending',
+      1,
+    ],
+    [
+      'a base with a status only',
+      0,
+      none,
+      runsOf(),
+      statusesOf(status('ci', 'success', 1)),
+      'pending',
+      2,
+    ],
+    ['a base that cannot be read', 0, none, json(500, {}), statusesOf(), 'pending', 1],
+    ['a base that never has checks', 0, none, runsOf(), statusesOf(), 'none_required', 2],
+    [
+      'a head seen ten minutes ago',
+      NEW_HEAD_WAIT_MS,
+      none,
+      runsOf(run('ci', 'completed', 'success', 1)),
+      statusesOf(),
+      'none_required',
+      0,
+    ],
+    [
+      'a head with a check',
+      0,
+      { runs: runsOf(run('ci', 'completed', 'success', 1)), status: statusesOf() },
+      runsOf(run('ci', 'completed', 'success', 1)),
+      statusesOf(),
+      'none_required',
+      0,
+    ],
+  ] as const
+  for (const [name, age, head, baseRuns, baseStatus, checks, extra] of cases) {
+    it(`reads ${checks} for ${name}`, async () => {
+      const gh = scenario({ ...head, rules: ok([]), classic: notProtected })
+        .on(`/repos/${REPO}/commits/main/check-runs`, baseRuns)
+        .on(`/repos/${REPO}/commits/main/status`, baseStatus)
+      const state = await readPrState(gh, REPO, NUMBER, undefined, () => age)
+      assert.equal(state.checks, checks)
+      assert.equal(gh.calls.filter((c) => c.path.includes('/commits/main/')).length, extra)
+    })
+  }
+
+  it('counts the age from when the head was first seen, and writes nothing in a dry run', () => {
+    let stored: number | null = null
+    const store = {
+      headSeenAt: () => stored,
+      noteHeadSeen: (_r: string, _n: number, _h: string, at: number) => (stored = at),
+    }
+    let at = 1_000
+    assert.equal(headAgeOf(store, () => at, REPO, NUMBER, true)(HEAD), 0)
+    assert.equal(stored, null)
+    const age = headAgeOf(store, () => at, REPO, NUMBER, false)
+    assert.equal(age(HEAD), 0)
+    at += 5_000
+    assert.equal(age(HEAD), 5_000)
   })
 })

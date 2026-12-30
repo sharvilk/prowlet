@@ -9223,6 +9223,24 @@ join the two. An entry with a missing or malformed id is `unknown` and is never 
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
 
+**A head nothing has reported on yet.** A push starts its checks a few seconds later, so in that gap a head where no
+check is required reads `none_required`. Such a head, with no check run and no status at all, reads `pending` instead,
+and its approval is held like one that waits for running checks, when the base branch's newest commit has a check run or
+a status and PRowlet first saw the head less than ten minutes ago (`head_seen`; GitHub gives no time of a push, and the
+first sight is never before it).
+
+| The head has | First seen | The base branch's newest commit has | `checks` | Reads added |
+| --- | --- | --- | --- | --- |
+| nothing | under 10 minutes ago | a check run | `pending` | 1 |
+| nothing | under 10 minutes ago | a status only | `pending` | 2 |
+| nothing | under 10 minutes ago | unreadable | `pending` | 1 |
+| nothing | under 10 minutes ago | nothing | `none_required` | 2 |
+| nothing | 10 minutes ago or more | not read | `none_required` | 0 |
+| a run or a status | any | not read | by the order above | 0 |
+
+A repository that never has checks therefore never waits; it costs two reads at a decision made within those ten
+minutes. Limit: where checks run only on pull requests, the base branch's commits show none, and nothing is waited for.
+
 A required context that is both a run and a status counts as running if either is. A list is complete when its items
 match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
 link that cannot be parsed. The `Link` header is read by its lower-case name, which the read port guarantees. The rules list is paged the same way (100 per page, up to 10 pages; longer is

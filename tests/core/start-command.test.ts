@@ -4899,6 +4899,11 @@ describe('approval through the real run loop', () => {
       `/repos/acme/api/commits/${HEAD1}/status`,
       json(200, { state: 'pending', statuses: [], total_count: 0 }),
     )
+    // the base branch never has checks, so a head with none is not waited for
+    r.gh.on(
+      '/repos/acme/api/commits/main/',
+      json(200, { total_count: 0, check_runs: [], statuses: [] }),
+    )
     r.gh.on('/repos/acme/api/compare/', json(200, { behind_by: 0, ahead_by: 1, status: 'ahead' }))
     return flags
   }
@@ -5429,6 +5434,29 @@ describe('approval through the real run loop', () => {
       ['approved'],
     )
     assert.equal(r.reviewed.length, 1, 'the model ran once, for the first review only')
+  })
+
+  // the base branch has a check run, the pushed head has none yet
+  it('holds the approval of a head no check has reported on, and gives it once ten minutes have passed with none', async () => {
+    const { r } = setup()
+    r.gh.on(
+      '/repos/acme/api/commits/main/check-runs',
+      json(200, {
+        total_count: 1,
+        check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }],
+      }),
+    )
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    r.clock.set(r.clock.now() + 11 * MIN)
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.equal(r.reviewed.length, 1)
   })
 
   it('a stop during the last look before an approval: no record, nothing sent, the job is queued; the next run approves it once', async () => {
@@ -6104,6 +6132,11 @@ describe('the request reserve', () => {
     r.gh.on(
       `/repos/acme/api/commits/${HEAD1}/status`,
       json(200, { state: 'pending', statuses: [], total_count: 0 }),
+    )
+    // the base branch never has checks, so a head with none is not waited for
+    r.gh.on(
+      '/repos/acme/api/commits/main/',
+      json(200, { total_count: 0, check_runs: [], statuses: [] }),
     )
     r.gh.on('/repos/acme/api/compare/', json(200, { behind_by: 0, ahead_by: 1, status: 'ahead' }))
     enqueue(1)

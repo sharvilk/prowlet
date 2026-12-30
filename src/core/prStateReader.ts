@@ -9,6 +9,7 @@
 //   GET /repos/{o}/{r}/commits/{head}/status             paged
 //   GET /repos/{o}/{r}/compare/{base}...{head}           behind_by: is the head behind its base (per_page=1)
 //   GET /repos/{o}/{r}/actions/runs?head_sha={head}      only where a rule requires workflows: the runs on the head (paged)
+//   GET /repos/{o}/{r}/commits/{base}/check-runs, status only for a head with nothing on it yet (see `HeadAge`): does the base have checks
 //   GET /repos/{o}/{r}/pulls/{n}/reviews                 the publisher's review reader (publishFacts.ts): whose request for changes stands
 //
 // and hands them to `classifyPrState` (prState.ts). The pull read fails loudly (a typed
@@ -37,7 +38,7 @@ import { readReviewList } from './publishFacts.js'
 import { parsePullMergeFacts } from './prStatePull.js'
 import type { ReviewOpinion } from './prStateReviews.js'
 import type { Sleep } from './publishFacts.js'
-import type { GithubHttp } from './watch-ports.js'
+import type { GithubHttp, WatchStore } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
 
 const PAGE_SIZE = 100
@@ -194,12 +195,54 @@ async function readStandingReviews(
   return list !== null && list.complete ? list.entries : null
 }
 
+/**
+ * How long a head with no check run and no status is waited for before it counts as having none, where the base branch
+ * has checks: they are reported a while after a push.
+ */
+export const NEW_HEAD_WAIT_MS = 10 * 60_000
+
+/** How long ago PRowlet first saw the head. GitHub gives no time of a push; this is never longer ago than it. */
+export type HeadAge = (headSha: string) => number
+
+/** The age from the store's `head_seen` row, which a first look writes; a dry run writes nothing and counts it as new. */
+export function headAgeOf(
+  store: Pick<WatchStore, 'headSeenAt' | 'noteHeadSeen'>,
+  now: () => number,
+  repo: RepoKey,
+  number: number,
+  dry: boolean,
+): HeadAge {
+  return (headSha) => {
+    const at = now()
+    const seen =
+      store.headSeenAt(repo, number, headSha) ??
+      (dry ? at : store.noteHeadSeen(repo, number, headSha, at))
+    return at - seen
+  }
+}
+
+/** Whether the base branch's newest commit has a check run or a status. A read that fails counts as yes: it holds. */
+async function baseHasChecks(http: GithubHttp, commit: string): Promise<boolean> {
+  for (const [list, parse] of [
+    ['check-runs', parseCheckRunsPage],
+    ['status', parseStatusesPage],
+  ] as const) {
+    const any = await softReadUnlessLimited(true, async () => {
+      const read = await readGithub(http, `${commit}/${list}?per_page=1`)
+      return parse(read.body).entries.length > 0
+    })
+    if (any) return true
+  }
+  return false
+}
+
 /** The state of one pull request at its current head. Throws `GithubError` when the pull itself cannot be read. */
 export async function readPrState(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
   sleep?: Sleep,
+  headAge?: HeadAge,
 ): Promise<PrState> {
   const { owner, name } = splitRepoKey(repo)
   const base = `/repos/${owner}/${name}`
@@ -228,7 +271,16 @@ export async function readPrState(
         : [],
     reviews: await readStandingReviews(http, repo, number, sleep),
   }
-  return classifyPrState(inputs)
+  const read = classifyPrState(inputs)
+  const nothingYet =
+    read.checks === 'none_required' &&
+    inputs.checkRuns.entries.length === 0 &&
+    inputs.statuses.entries.length === 0
+  if (!nothingYet || headAge === undefined || headAge(pull.headSha) >= NEW_HEAD_WAIT_MS) return read
+  // the checks may not be there yet: read as still running, so the approval is held as for running checks
+  return (await baseHasChecks(http, `${base}/commits/${branchPath(pull.baseRef)}`))
+    ? { ...read, checks: 'pending' }
+    : read
 }
 
 /**

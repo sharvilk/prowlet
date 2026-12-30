@@ -65,7 +65,7 @@ import {
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
-import { readPrState } from './prStateReader.js'
+import { headAgeOf, readPrState } from './prStateReader.js'
 import {
   APPROVAL_RESTART_SUMMARY,
   REQUEST_RESTART_SUMMARY,
@@ -1142,7 +1142,13 @@ export async function claimAndReview(
     http: publishHttp,
     sleep: (ms: number) => context.ports.sleeper.sleep(ms, stop),
     readState: (repo: string, number: number) =>
-      readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
+      readPrState(
+        publishHttp,
+        repo,
+        number,
+        (ms) => context.ports.sleeper.sleep(ms, stop),
+        headAgeOf(store, () => clock.now(), repo, number, dry),
+      ),
     requests: {
       enabled: repoSettings.requestChanges,
       levels: repoSettings.requestLevels,

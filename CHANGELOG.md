@@ -59,6 +59,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A commit that was just pushed, with no check reported on it yet, is no longer approved as needing none where the base
+  branch has checks: the approval is held until a check appears, or for ten minutes. Repositories without checks are not
+  delayed.
+
 - A request for changes is not taken back when a commit was pushed while PRowlet was deciding: the pull request is read
   once more right before the dismissal, and the next pass looks at the new commit first.
 
