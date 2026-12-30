@@ -42,7 +42,7 @@ import type { AnsweredMark, Answers } from './answeredComments.js'
 import { changedFilesOf } from './changedFiles.js'
 import { parseDiff } from './diffParse.js'
 import type { ThreadRead } from './threadReads.js'
-import { stillRequests } from './changeRequest.js'
+import { ACCEPTED_RISK_SENTENCE, stillRequests } from './changeRequest.js'
 import type { Clock } from './ports.js'
 import type { RequestLevels } from './changeRequest.js'
 import {
@@ -53,6 +53,7 @@ import {
   sameBase,
   lookOwnRequestReview,
   requestStandingFromPanel,
+  takeBackWhy,
 } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { dismissalReach, fingerprintOf } from './earlierFindings.js'
@@ -240,6 +241,11 @@ export type RequestStepInput = {
   ownerSwitchNow: () => boolean
   /** Whether a request in this repository could not be taken back (its dismissal was refused); it throws when the ledger cannot be read. */
   stuck: () => boolean
+  /**
+   * Whether the ledger's newest row for this pull request, live or settled, is for the commit under review; it throws
+   * when the ledger cannot be read.
+   */
+  rowForHead: () => boolean
   /** The owner's dismissals of this pull request as they are now; it throws when they cannot be read. */
   dismissalsNow: () => readonly StoredDismissal[]
   /**
@@ -779,6 +785,11 @@ type Plan = {
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
   splitCount?: number
+  /** A request was not made only because the pull request's text names the risk as accepted: the owner is told. */
+  /** The entries that would ask for changes but for the text that accepts their risk, where a request would be made. */
+  unasked?: readonly string[]
+  /** The last look would have let that request through: the accepted risk is the one reason there is none. */
+  keptFromAsking?: true
   /** Under `balanced`, the minors nobody answered "must this be fixed before merging?" for: the owner is told. */
   unanswered?: number
   /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
@@ -1025,6 +1036,12 @@ async function plan(input: DecisionInput): Promise<Plan> {
     scan.signals.length === 0
       ? { ...decided, summary: COMMITS_UNREAD_SUMMARY }
       : decided
+  /** Whether the same decision with that many asking entries is a request for changes. */
+  const wouldRequest = (requesting: number): boolean =>
+    decideWithSwitch(
+      { ...policyInput, verdict: { ...verdict.verdict, requesting } },
+      codeSwitch(input.approval.switchOverride),
+    ).kind === 'request-changes'
   const matched = scanVerdict(preTrust) === 'matched'
   // the commit stays held when an earlier review of it matched, whatever its text reads now
   const before = matched ? null : (input.earlierScan?.() ?? null)
@@ -1078,6 +1095,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
+    ...(verdict.unasked !== undefined && wouldRequest(verdict.unasked.length)
+      ? { unasked: verdict.unasked }
+      : {}),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
       : {}),
@@ -1552,6 +1572,13 @@ function recorded(
   }
 }
 
+/** How a review took the request back: its problems are gone, or none of them is a reason to ask now. */
+type TookBack = 'gone' | 'can_follow'
+
+/** The history sentence of a review that took PRowlet's own request for changes back because nothing it listed still asks. */
+const TOOK_BACK_LATER_EVENT =
+  'took back its request for changes: none of the problems it listed is a reason to ask for changes now'
+
 /** The history sentence of a review that took PRowlet's own request for changes back first. */
 const TOOK_BACK_EVENT =
   'took back its request for changes: this commit no longer has the problems it listed'
@@ -1685,7 +1712,7 @@ async function takeBackRequest(
   input: PublishStepInput,
   /** Set to what this review answered fixed, for the caller to keep once the review's outcome is known. */
   fixed: { keep?: { row: StoredChangeRequest; keys: readonly string[] } },
-): Promise<boolean> {
+): Promise<false | TookBack> {
   const { requests, job } = input
   if (requests === undefined || input.dry) return false
   try {
@@ -1706,7 +1733,8 @@ async function takeBackRequest(
     // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
     const allows = mayTakeBack({
       standing,
-      asking: verdict.verdict.requesting !== 0,
+      // the sentence that accepts a risk only stops a new request: such a problem still keeps one that stands
+      asking: verdict.verdict.requesting !== 0 || verdict.unasked !== undefined,
       deepReadFailed: input.panel.deepTrace === 'failed',
       scanHeld: false,
     })
@@ -1729,17 +1757,16 @@ async function takeBackRequest(
       job.headSha,
     )
     if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
-    const done =
-      (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
-      'cleared'
+    const done = (await requests.clear(row, takeBackWhy(standing))).kind === 'cleared'
+    const later = standing.later !== undefined
     if (done) {
       try {
-        requests.tookBack(TOOK_BACK_EVENT)
+        requests.tookBack(later ? TOOK_BACK_LATER_EVENT : TOOK_BACK_EVENT)
       } catch {
         // the history line is a record, not a gate: the request is already taken back
       }
     }
-    return done
+    return done ? (later ? 'can_follow' : 'gone') : false
   } catch {
     return false
   }
@@ -1847,7 +1874,6 @@ export async function approvalLook(
         headSha: live.headSha,
         labels: live.labels,
         authorLogin: live.author.login,
-        authorIsBot: live.author.isBot,
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
@@ -2162,7 +2188,9 @@ function posted(
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
   const held = notApprovedText === undefined ? heldClause(p) : ''
-  const told = held === '' ? finished : endingWith(finished ?? '', held)
+  const accepted = p.keptFromAsking === true ? ACCEPTED_RISK_SENTENCE : ''
+  const before = held === '' ? finished : endingWith(finished ?? '', held)
+  const told = accepted === '' ? before : endingWith(before ?? '', accepted)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -2182,9 +2210,43 @@ function posted(
           }
         : {},
     ),
-    note,
+    note: accepted === '' ? note : `${note}; ${accepted.slice(0, -1)}`,
     events: [],
     reviewId,
+  }
+}
+
+/**
+ * Whether a request would have been written were it not for the sentence that accepts the risk: the request's last look
+ * lets it through, the reviews read whole and hold no request of PRowlet's own that the ledger does not know, and the
+ * ledger has no row for this commit. Anything in doubt is a no, so nothing is claimed.
+ */
+async function keptFromAsking(
+  input: PublishStepInput,
+  p: Plan,
+  look: Look,
+  live: LivePull,
+): Promise<boolean> {
+  if (p.unasked === undefined || p.scanHold !== undefined) return false
+  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
+  try {
+    const why = await requestLook(
+      { ...input, panel: { ...input.panel, blocking } },
+      { ...p, findings: { ...p.findings, requesting: p.unasked } },
+      look,
+      live,
+    )
+    const { requests, state } = input
+    if (why !== null || requests === undefined || state.login === null) return false
+    if (requests.rowForHead()) return false
+    const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
+    const reviews = await lookAllReviews(input.http, repo, input.job.number)
+    return (
+      Array.isArray(reviews) &&
+      findOrphanRequest(reviews, state.login, requests.ids()).kind === 'none'
+    )
+  } catch {
+    return false
   }
 }
 
@@ -2212,6 +2274,15 @@ function heldByReading(input: PublishStepInput, p: Plan): string | null {
     return row === null || row.state !== 'standing' ? null : row.headSha.slice(0, 7)
   } catch {
     return null
+  }
+}
+
+/** Whether a request for changes of PRowlet's own stands, by the ledger; one still being written, or a ledger that cannot be read, claims nothing. */
+function requestIsStanding(input: PublishStepInput): boolean {
+  try {
+    return input.requests?.live()?.state === 'standing'
+  } catch {
+    return false
   }
 }
 
@@ -2478,7 +2549,7 @@ async function liveEffect(
   input: PublishStepInput,
   planned: Plan,
   trace: Trace,
-  tookBack: boolean,
+  tookBack: false | TookBack,
 ): Promise<PublishStepResult> {
   const { job, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
@@ -2528,9 +2599,10 @@ async function liveEffect(
     reviewedHead: job.headSha,
     ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
     ...(heldByReading(input, p) === null ? {} : { requestStill: true as const }),
+    ...(requestIsStanding(input) ? { requestOpen: true as const } : {}),
     ...(p.heldBy === undefined ? {} : { heldBy: p.heldBy }),
     again: job.asked,
-    ...(tookBack ? { tookBack: true as const } : {}),
+    ...(tookBack === false ? {} : { tookBack: tookBack === 'gone' ? (true as const) : tookBack }),
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
@@ -2615,8 +2687,13 @@ async function liveEffect(
     // Both last looks share one read of the pause, the configuration and the request.
     let looked: Promise<Look> | undefined
     const look = (): Promise<Look> => (looked ??= readLook(input))
-    const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(), live, p.own)
+    const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> => {
+      const why = commentLook(await look(), live, p.own)
+      if (why === null && (await keptFromAsking(input, p, await look(), live))) {
+        p.keptFromAsking = true
+      }
+      return why
+    }
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
     // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
@@ -2932,11 +3009,11 @@ async function decideAndWrite(input: PublishStepInput): Promise<PublishStepResul
     let p = await plan(input)
     // The review is decided first, with the request still standing: only a review that goes out on its findings can take
     // the request back, and then it is decided again so it can approve in the same breath.
-    let tookBack = false
+    let tookBack: false | TookBack = false
     const fixed: Parameters<typeof takeBackRequest>[1] = {}
-    if (!input.dry && !p.own && goesOutOnItsFindings(p) && (await takeBackRequest(input, fixed))) {
-      tookBack = true
-      p = await plan(input)
+    if (!input.dry && !p.own && goesOutOnItsFindings(p)) {
+      tookBack = await takeBackRequest(input, fixed)
+      if (tookBack !== false) p = await plan(input)
     }
     const found = {
       ...(p.scan === undefined ? {} : { scan: p.scan }),

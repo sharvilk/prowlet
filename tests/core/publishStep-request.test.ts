@@ -7,6 +7,10 @@ import { titleLine } from '../../src/core/reviewText.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { ACCEPTED_RISK_SENTENCE } from '../../src/core/changeRequest.js'
+import { CLEARED_LINES } from '../../src/core/changeRequests.js'
+import { REQUEST_WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -20,7 +24,7 @@ import {
 } from '../../src/core/publishStep.js'
 import { MAYBE_REQUESTED_SUMMARY, REQUEST_UNCONFIRMED_SUMMARY } from '../../src/core/publishStep.js'
 import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
-import { finding } from '../findingFixtures.js'
+import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { HEAD, REVIEWS, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, sha } from '../fixtures/github.js'
@@ -453,6 +457,22 @@ describe('the ledger', () => {
       ),
     )
     assert.equal(step.requested, undefined)
+  })
+
+  it('is said in the Comment also when this review would ask for nothing', async () => {
+    const SAID = /PRowlet's own request for changes on this pull request still stands/g
+    for (const outcome of [outcomeOf({ kept: [major()] }), outcomeOf({ kept: [nit()] })]) {
+      const t = build({ ...ASKS, outcome, requestRow: ROW })
+      await t.step()
+      assert.deepEqual([t.w.changed(), t.w.approved()], [[], []])
+      assert.equal(t.w.commented()[0]?.body?.match(SAID)?.length, 1, t.w.commented()[0]?.body)
+    }
+    // control: with no request, or one not yet confirmed, the same review says nothing of one
+    for (const requestRow of [null, { ...ROW, state: 'writing' as const, reviewId: null }]) {
+      const t = build({ ...ASKS, outcome: outcomeOf({ kept: [major()] }), requestRow })
+      await t.step()
+      assert.doesNotMatch(t.w.commented()[0]?.body ?? '', SAID)
+    }
   })
 
   it('a row still being written claims nothing and asks for nothing', async () => {
@@ -1087,3 +1107,164 @@ describe('what the review record says', () => {
 })
 
 void REVIEWS
+
+describe('a request not made because the pull request’s text accepts the risk', () => {
+  const accepted = () => ({ ...blocker(), acceptedInText: { text: 'h1' } })
+
+  it('posts the Comment, holds the approval, and tells the owner in the notice and the history line', async () => {
+    const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted()] }) })
+    const step = await t.step()
+    assert.deepEqual([t.w.changed(), t.w.commented().length, t.w.approved()], [[], 1, []])
+    assert.equal(step.notification?.summary?.endsWith(ACCEPTED_RISK_SENTENCE), true)
+    assert.ok(step.note.includes(ACCEPTED_RISK_SENTENCE.slice(0, -1)))
+    assert.ok(!(t.w.commented()[0]?.body ?? '').includes('accepted'))
+  })
+
+  it('says nothing of it when another finding still asks', async () => {
+    const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted(), security()] }) })
+    const step = await t.step()
+    assert.equal(t.w.changed().length, 1)
+    assert.ok(!(step.notification?.summary ?? '').includes(ACCEPTED_RISK_SENTENCE))
+  })
+})
+
+describe('a standing request beside a risk the text accepts', () => {
+  const KEY = fingerprintOf('src/a.ts', 'correctness', 'old problem')
+  const fixedOld = {
+    entries: [
+      {
+        key: KEY,
+        title: 'old problem',
+        path: 'src/a.ts',
+        severity: 'blocker' as const,
+        status: 'fixed' as const,
+        cited: 'src/a.ts:11',
+      },
+    ],
+  }
+  const fresh = (accepted: boolean): Finding =>
+    finding('n1', {
+      severity: 'blocker',
+      title: 'a new blocker',
+      mustFix: { must: true, why: 'x' },
+      ...(accepted ? { acceptedInText: { text: 'h1' } } : {}),
+    })
+
+  for (const accepted of [false, true]) {
+    it(`stands when the listed problem is fixed and a new one must be fixed (${accepted ? 'accepted in the text' : 'not accepted'})`, async () => {
+      const t = build({
+        ...ASKS,
+        requestRow: { ...ROW, findingKeys: [KEY] },
+        outcome: outcomeOf({ kept: [fresh(accepted)], earlier: fixedOld }),
+      })
+      await t.step()
+      assert.deepEqual(t.cleared, [])
+    })
+  }
+})
+
+describe('the accepted risk is named as the reason only when it is the reason', () => {
+  const accepted = () => ({ ...blocker(), acceptedInText: { text: 'h1' } })
+  const hidden = SMALL_DIFF.replace('+new one', `+new${String.fromCharCode(0x200b)} one`)
+  const cases: [string, Setup][] = [
+    ['the owner turned requesting changes off', { requestSwitch: false }],
+    ['it was turned off while the review ran', { requestSwitchLater: false }],
+    ['it was turned on while the review ran', { requestSwitch: false, requestSwitchLater: true }],
+    ['an earlier request could not be taken back', { requestStuck: true }],
+    ['the owner dismissed its request by hand', { ownerDismissed: true }],
+    ['the repository does not ask for changes', { requestChanges: false }],
+    ['a request already stands', { requestRow: ROW }],
+    ['a request may be on its way', { requestRow: { ...ROW, state: 'writing', reviewId: null } }],
+    ['the reviews cannot be read at the last look-up', { reviewsAtOrphanLook: { no: 'list' } }],
+    [
+      'the list of reviews is cut at the last look-up',
+      { orphanLookLink: '<https://elsewhere.example/next>; rel="next"' },
+    ],
+    ['the request’s row cannot be written', { requestLogged: 'throws' }],
+    ['a row was already written for this commit', { requestLogged: 'already' }],
+    [
+      'a request of its own that no record has is found on GitHub',
+      {
+        reviewsAtOrphanLook: [
+          {
+            id: 77,
+            state: 'CHANGES_REQUESTED',
+            user: { login: OWNER },
+            body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(sha(0x5e))}`,
+          },
+        ],
+      },
+    ],
+    [
+      'the change adds a hidden character',
+      { outcome: { ...outcomeOf({ kept: [accepted()] }), diff: hidden } },
+    ],
+  ]
+  for (const [name, over] of cases) {
+    it(`says nothing of it when ${name}`, async () => {
+      const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted()] }), ...over })
+      const step = await t.step()
+      assert.deepEqual([t.w.changed().length, t.w.commented().length], [0, 1])
+      assert.ok(!(step.notification?.summary ?? '').includes(ACCEPTED_RISK_SENTENCE))
+      assert.ok(!step.note.includes(ACCEPTED_RISK_SENTENCE.slice(0, -1)))
+    })
+  }
+})
+
+describe('a request taken back because nothing listed still asks', () => {
+  const KEY = fingerprintOf('src/a.ts', 'correctness', 'old problem')
+  const NOT_NOW = 'none of the problems it listed is a reason to ask for changes now'
+
+  it('says that, and not that they can follow the merge, above a list of what to fix first', async () => {
+    const t = build({
+      ...ASKS,
+      requestRow: { ...ROW, findingKeys: [KEY] },
+      outcome: outcomeOf({
+        kept: [
+          finding('o1', {
+            severity: 'major',
+            title: 'old problem',
+            mustFix: { must: false, why: 'x' },
+          }),
+        ],
+        earlier: {
+          entries: [
+            {
+              key: KEY,
+              title: 'old problem',
+              path: 'src/a.ts',
+              severity: 'major',
+              status: 'still',
+              cited: '',
+            },
+          ],
+        },
+      }),
+    })
+    await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => c.why),
+      ['can_follow'],
+    )
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`is taken back: ${NOT_NOW}.`), body)
+    assert.ok(t.tookBackLines.every((said) => said.endsWith(NOT_NOW)))
+    assert.ok(CLEARED_LINES.can_follow.endsWith(NOT_NOW))
+    assert.ok(REQUEST_WITHDRAW_MESSAGES.request_can_follow.includes(NOT_NOW))
+  })
+})
+
+describe('a Comment held by a standing request', () => {
+  it('says that it stands once', async () => {
+    const t = build({
+      ...ASKS,
+      approve: true,
+      approvalSwitch: true,
+      requestRow: ROW,
+      outcome: outcomeOf({ kept: [nit()] }),
+    })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.equal(body.split(NOT_APPROVED_SENTENCES.request_standing).length, 2, body)
+  })
+})

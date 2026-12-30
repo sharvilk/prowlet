@@ -49,7 +49,8 @@ import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
 import type { Again, KeptHandle } from './bigReview.js'
 import { createPassKeeper } from './keptPasses.js'
 import type { KeptPassSettings, PassKeeper, TakenPass } from './keptPasses.js'
-import { scanPreTrust } from './pretrust.js'
+import { shownText, scanPreTrust } from './pretrust.js'
+import { namesAcceptedRisk } from './changeRequest.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
@@ -57,7 +58,7 @@ import type { PullEnd } from './headWatch.js'
 import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
-import { computeCoverage, filesRead } from './coverage.js'
+import { computeCoverage, filesRead, noReadCanCover } from './coverage.js'
 import { toolLabel } from './refusedTools.js'
 import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
@@ -90,6 +91,7 @@ import { changedFilesOf } from './changedFiles.js'
 import {
   READ_PASS_MAX_DOC_BYTES,
   READ_PASS_MAX_FILES,
+  readPassTakes,
   isTestPath,
   isDocumentPath,
   readTargets,
@@ -155,6 +157,8 @@ import {
   unrepeated,
 } from './topUp.js'
 import type { ForApproval } from './topUp.js'
+import { endsPastOneRead, READ_WHOLE_MAX_BYTES, readWindows } from './readWindows.js'
+import type { ReadWindow } from './readWindows.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
 import type { Effort } from './usage.js'
@@ -672,10 +676,11 @@ const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'admin-pause',
 ])
 
-/** The lookup calls of one pass, as a field its records carry only when it made any. */
-function lookupCount(calls: readonly ToolCall[]): { lookups?: number } {
+/** The lookup calls of one pass and its slips, as fields its records carry only when it made any. */
+function lookupCount(calls: readonly ToolCall[]): { lookups?: number; slips?: number } {
   const lookups = calls.filter((call) => call.lookup === true).length
-  return lookups === 0 ? {} : { lookups }
+  const slips = calls.filter((call) => call.slip === true).length
+  return { ...(lookups === 0 ? {} : { lookups }), ...(slips === 0 ? {} : { slips }) }
 }
 
 /** The tools a run was refused, by label; nothing when it was refused none. */
@@ -1553,23 +1558,62 @@ async function runPasses(
     !found.some(({ lens, findings }) =>
       findings.some((finding) => surelyHolds(lens, finding.severity)),
     ) &&
-    !coverageOf(coverageCalls).required.some((file) => file.unreadable !== undefined)
+    !coverageOf(coverageCalls).required.some(
+      (file) => file.unreadable !== undefined || noReadCanCover(file),
+    )
   /** Asked before every pass of the top-up: what it opened could change nothing. */
   const readingGainsNothing = async (): Promise<boolean> =>
     mode === 'never' ||
     forbiddenRefused > 0 ||
     (mode === 'for_approval' && (!couldApprove() || (await mergedNow())))
 
+  /** Whether a file is too long in bytes to be returned whole by one Read; asked once per path. */
+  const longFiles = new Map<string, boolean>()
+  async function isLong(path: string): Promise<boolean> {
+    const known = longFiles.get(path)
+    if (known !== undefined) return known
+    const read = deps.workspace.readText
+    const long = read !== undefined && (await read(root, path, READ_WHOLE_MAX_BYTES)) === null
+    longFiles.set(path, long)
+    return long
+  }
+  /** The Read calls for each unread file that one call cannot return whole; none for a file with too many ranges. */
+  async function windowsFor(
+    files: readonly { path: string; hunks: readonly { start: number; end: number }[] }[],
+  ): Promise<Map<string, ReadWindow[]>> {
+    const windows = new Map<string, ReadWindow[]>()
+    for (const file of files) {
+      if (!endsPastOneRead(file.hunks) && !(await isLong(file.path))) continue
+      const reads = readWindows(file.hunks)
+      if (reads !== null) windows.set(file.path, reads)
+    }
+    return windows
+  }
+  /**
+   * The files the reading pass could still be given after the top-up: judged as it judges them, but for how many there
+   * are. The most that are looked at bounds the reading of their texts.
+   */
+  async function readingCouldTake(): Promise<Set<string>> {
+    const takes = new Set<string>()
+    if (big !== null || options.readDocsAndTests === false) return takes
+    const changed = changedFilesOf(request.diff)
+    const unread = coverageOf(coverageCalls).required.filter(
+      (file) => !file.covered && (isDocumentPath(file.path) || isTestPath(file.path)),
+    )
+    for (const file of unread.slice(0, READ_PASS_MAX_FILES * 4)) {
+      const text = isDocumentPath(file.path)
+        ? ((await deps.workspace.readText?.(root, file.path, READ_PASS_MAX_DOC_BYTES)) ?? null)
+        : null
+      if (readPassTakes(file, changed, text, await isLong(file.path))) takes.add(file.path)
+    }
+    return takes
+  }
+
   /** Only the reading pass opens files after the top-up, and it takes documents and tests of an ordinary review. */
+  // Filled before the top-up, once the passes before it have read what they read.
+  let readingTakes: ReadonlySet<string> = new Set()
   const forApproval: ForApproval | undefined =
-    mode === 'for_approval'
-      ? {
-          readElsewhere: (path) =>
-            big === null &&
-            options.readDocsAndTests !== false &&
-            (isDocumentPath(path) || isTestPath(path)),
-        }
-      : undefined
+    mode === 'for_approval' ? { readElsewhere: (path) => readingTakes.has(path) } : undefined
 
   let bigDone: BigDone | null = null
   if (big !== null) {
@@ -1668,6 +1712,7 @@ async function runPasses(
       const listUsd = passBudgetUsd({ totalUsd, spentUsd, ahead: ahead(left) })
       return starvesTheChecks(listUsd, totalUsd - spentUsd)
     }
+    if (forApproval !== undefined) readingTakes = await readingCouldTake()
     await inBatches({
       approval: forApproval,
       unread: () => topUpTargets(coverageOf(coverageCalls)),
@@ -1677,9 +1722,14 @@ async function runPasses(
         // A list's failure costs coverage, not the review: its findings and Reads are dropped, its files stay
         // reported as unread, and the findings before it stand.
         const spentBefore = spentUsd
+        const windows = await windowsFor(batch)
+        const windowed = batch.map((target) => {
+          const reads = windows.get(target.path)
+          return reads === undefined ? target : { ...target, reads }
+        })
         const topUp = await optionalPass(
           'top-up',
-          topUpPrompt(input, batch),
+          topUpPrompt(input, windowed),
           options.topupTimeoutMs,
           ahead(left),
           (text) => {
@@ -1852,6 +1902,13 @@ async function runPasses(
       textHash: request.textHash,
       changed: changes.get(part.mustFix?.at?.head ?? '') ?? null,
     })
+  /** Whether a copied sentence stands in the title or description as the passes were shown them. */
+  const accepts = (quote: string | undefined): boolean =>
+    namesAcceptedRisk(
+      quote,
+      shownText(request.title),
+      request.body === undefined ? undefined : shownText(request.body),
+    )
   /** What a fresh answer is given for. */
   const answeredNow = {
     head: request.commit,
@@ -2181,6 +2238,8 @@ async function runPasses(
     // "It can follow" counts only from a pass that opened the file, or was shown the whole of a deleted one; "fix it first" holds, so it needs no proof. A
     // later answer replaces an earlier one, and one that says nothing leaves nothing.
     delete finding.mustFix
+    delete finding.acceptedInText
+    if (accepts(verdict.acceptedQuote)) finding.acceptedInText = { text: request.textHash ?? '' }
     const read =
       deletedInFull(finding.path, shown) ||
       (!unopenable(finding) && opened.has(comparablePath(finding.path)))
@@ -2400,6 +2459,7 @@ async function runPasses(
       },
       answered: sinceItsAnswer,
       mark: answeredNow,
+      accepts,
     })
     const lists = grouped()
     let { groups } = lists
@@ -2450,6 +2510,15 @@ async function runPasses(
     }
     return texts
   }
+  /** The unread files too long in bytes for one Read, for the few the reading pass could be given. */
+  async function longAmong(unreadFrom: Coverage): Promise<Set<string>> {
+    const long = new Set<string>()
+    for (const file of unreadFrom.required.filter((one) => !one.covered)) {
+      if (long.size > READ_PASS_MAX_FILES) break
+      if (await isLong(file.path)) long.add(file.path)
+    }
+    return long
+  }
   // The read pass: the full-read guard is the only thing the review lacks, and every file it lacks is an ordinary
   // document or test file. One small pass opens just those files; its answer is never read, and a file counts only when
   // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
@@ -2468,6 +2537,7 @@ async function runPasses(
           coverageOf(coverageCalls),
           changedFilesOf(request.diff),
           await documentTexts(coverageOf(coverageCalls)),
+          await longAmong(coverageOf(coverageCalls)),
         )
   // What the first try leaves unread is asked for once more.
   let toRead: string[] = reading ?? []
@@ -2475,7 +2545,12 @@ async function runPasses(
     if (await mergedNow()) break
     const ran = await run(
       'reading',
-      readPrompt(toRead),
+      readPrompt(
+        toRead,
+        await windowsFor(
+          coverageOf(coverageCalls).required.filter((file) => toRead.includes(file.path)),
+        ),
+      ),
       options.readTimeoutMs ?? READ_PASS_TIMEOUT_MS,
       ['reading'],
     )

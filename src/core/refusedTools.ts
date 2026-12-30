@@ -58,6 +58,28 @@ export type RefusedTool = { tool: string; passes: PassName[] }
 
 export const toolLabel = (name: string): string => (KNOWN_TOOLS.has(name) ? name : OTHER_TOOL)
 
+/** Words that name a form of an answer, not a tool. */
+const ANSWER_WORDS: ReadonlySet<string> = new Set([
+  'json',
+  'xml',
+  'yaml',
+  'text',
+  'answer',
+  'output',
+])
+
+/**
+ * Whether a tool name Claude Code said it does not have is a slip of the model's pen (`json`, `},{`) rather than a
+ * tool it reached for: every run of letters and digits in it, in any script, is a word for the form of an answer, or
+ * it has none. Anything else, `sh` or a name spelt in pieces included, may be a tool this version does not know.
+ */
+export function isSlipName(name: string, maxLength: number): boolean {
+  if (name.length > maxLength) return false
+  return (name.toLowerCase().match(/[\p{L}\p{M}\p{N}_]+/gu) ?? []).every((word) =>
+    ANSWER_WORDS.has(word),
+  )
+}
+
 const isPass = (value: unknown): value is PassName =>
   typeof value === 'string' && Object.hasOwn(PASS_WORDS, value)
 

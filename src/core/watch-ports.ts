@@ -196,6 +196,8 @@ export type KeptFinding = {
   claim?: true
   /** Written on every finding above a nit: the "must this be fixed before merging?" answer, or null when nobody answered. Absent on a record made before the question was asked, which reads as null. */
   mustFix?: { must: boolean; why: string; at?: { head: string; text?: string } } | null
+  /** The title or description named this risk as accepted when the finding was last asked about; see `Finding`. */
+  acceptedInText?: { text: string }
   /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which holds an approval, there and in a later review, only where the repository sets `lowered_holds_approval = true`. A nit with no such field comes from an older record and is read as lowered. */
   lowered?: boolean
   /** Set when other lenses reported on overlapping lines of the same path: the group's id, shared by every member. Posting folds only the members of a group that the examiner linked as one problem; the record keeps every finding. */
@@ -397,6 +399,7 @@ export const REQUEST_ADOPTED_EPISODE = 'request_adopted:'
 export const CHANGE_REQUEST_SETTLED = [
   'fixed',
   'owner_dismissed',
+  'can_follow',
   'stopped',
   'closed',
   'merged',

@@ -54,7 +54,7 @@ describe('withdrawing an approval', () => {
 
   it('takes a request for changes back in its own words, one sentence for each reason', () => {
     const messages = Object.values(REQUEST_WITHDRAW_MESSAGES)
-    assert.equal(new Set(messages).size, 3)
+    assert.equal(new Set(messages).size, 4)
     for (const message of messages) {
       assert.match(message, /^↩️ Request for changes taken back: /)
       assert.doesNotMatch(message, /\byou\b|\breviewer\b/i)

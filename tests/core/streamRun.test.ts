@@ -661,6 +661,97 @@ describe('parseStream', () => {
   })
 })
 
+describe('a call to a name that is no tool', () => {
+  const answered = (id: string, content: unknown, isError = true): string =>
+    line({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content }] },
+    })
+  const unavailable = (name: string): string =>
+    `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`
+  const read = (name: unknown, content: unknown, input: unknown = {}) =>
+    parseStream(ran(`${use('t1', name, input)}\n${answered('t1', content)}\n${result()}\n`))
+  const forbiddenIn = (name: unknown, content: unknown): number => {
+    const r = read(name, content)
+    assert.ok(r.ok, String(name))
+    return r.ok ? r.value.forbiddenRefused : -1
+  }
+
+  it('is a slip, not a refused tool, for the names seen, with or without input', () => {
+    for (const name of ['json', 'Json', '},{', 'xml', 'yaml', 'text', 'answer', 'output']) {
+      for (const input of [{}, { findings: [{ path: '/etc/passwd' }] }]) {
+        const r = read(name, unavailable(name), input)
+        assert.ok(r.ok, name)
+        if (!r.ok) continue
+        assert.equal(r.value.forbiddenRefused, 0, name)
+        assert.equal(r.value.toolCalls[0]?.slip, true, name)
+        assert.equal(r.value.toolCalls[0]?.forbidden, undefined, name)
+        assert.equal(r.value.toolCalls[0]?.path, null, name)
+      }
+    }
+    const blocks = [{ type: 'text', text: 'Error: No such tool available: json' }]
+    assert.equal(forbiddenIn('json', blocks), 0)
+  })
+
+  it('stays refused for every real tool and every name that may be one', () => {
+    const known = [
+      ...['AskUserQuestion', 'Agent', 'Bash', 'BashOutput', 'Edit', 'ExitPlanMode', 'KillShell'],
+      ...['LS', 'Monitor', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Skill', 'SlashCommand'],
+      ...['Task', 'TodoWrite', 'ToolSearch', 'WebFetch', 'WebSearch', 'Write'],
+    ]
+    const names = [
+      ...known,
+      ...known.map((name) => name.toLowerCase()),
+      ...['mcp__x__y', 'MCP__json', 'run_command', 'Deploy', 'read', 'grep', 'web-search'],
+      ...['Bash(json)', '{"Write"}', 'json.Bash', 'ls ', 'a1b', 'x'.repeat(41), '}'.repeat(41)],
+      // short names, a name spelt in pieces and one in another script may all be a tool
+      ...['sh', 'rm', 'cd', 'go', 'ba sh', 'B.a.s.h', 'W-r-i-t-e', 'json_output'],
+      ...['\u0438\u0441\u043f\u043e\u043b\u043d\u0438\u0442\u044c', 'x', 'json.sh', '\u0412ash'],
+    ]
+    for (const name of names) {
+      assert.equal(forbiddenIn(name, unavailable(name)), 1, name)
+      assert.equal(forbiddenIn(name, 'Permission to use this tool has been denied.'), 1, name)
+    }
+  })
+
+  it('needs the answer to be that there is no tool of exactly this name', () => {
+    for (const content of [
+      'x',
+      'Permission to use json has been denied.',
+      unavailable('jsonl'),
+      unavailable('Bash'),
+      `the file says: ${unavailable('json')}`,
+      null,
+    ]) {
+      assert.equal(forbiddenIn('json', content), 1, String(content))
+    }
+  })
+
+  it('still fails a call that was not refused, or was never answered', () => {
+    for (const rest of [`${answered('t1', unavailable('json'), false)}\n`, '']) {
+      const r = parseStream(ran(`${use('t1', 'json')}\n${rest}${result()}\n`))
+      assert.ok(!r.ok && r.failure.kind === 'forbidden-tool')
+    }
+  })
+
+  it('is a slip in a stream that did not parse whole as well', () => {
+    const r = parseStream(ran(`${use('t1', 'json')}\n${answered('t1', unavailable('json'))}\n`))
+    assert.ok(!r.ok)
+    if (r.ok) return
+    assert.equal(r.failure.toolCalls?.[0]?.slip, true)
+    assert.equal(r.failure.toolCalls?.[0]?.forbidden, undefined)
+  })
+
+  it('is no slip in such a stream once any result of its id says the call worked', () => {
+    const rest = `${answered('t1', 'done', false)}\n${answered('t1', unavailable('json'))}`
+    const r = parseStream(ran(`${use('t1', 'json')}\n${rest}\n`))
+    assert.ok(!r.ok)
+    if (r.ok) return
+    assert.equal(r.failure.toolCalls?.[0]?.slip, undefined)
+    assert.equal(r.failure.toolCalls?.[0]?.forbidden, true)
+  })
+})
+
 describe('a pass output that declares files exempt', () => {
   const diff = parseDiff(
     [

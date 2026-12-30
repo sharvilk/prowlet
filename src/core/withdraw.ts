@@ -25,11 +25,16 @@ export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawReason, string>> = {
 }
 
 /** Why PRowlet takes its own request for changes back; a request never carries an approval's message, nor the reverse. */
-export type RequestWithdrawReason = 'request_fixed' | 'request_owner_dismissed' | 'request_stopped'
+export type RequestWithdrawReason =
+  'request_fixed' | 'request_owner_dismissed' | 'request_can_follow' | 'request_stopped'
 
 export const REQUEST_WITHDRAW_MESSAGES: Readonly<Record<RequestWithdrawReason, string>> = {
   request_fixed: takenBack('request', 'the new commit no longer has the problems it listed'),
   request_owner_dismissed: takenBack('request', 'its owner dismissed the findings'),
+  request_can_follow: takenBack(
+    'request',
+    'none of the problems it listed is a reason to ask for changes now',
+  ),
   request_stopped: takenBack('request', 'it was told to stop'),
 }
 

@@ -699,7 +699,7 @@ describe('prowlet status', () => {
   it('lists a [rereview] setting that is not the default, and nothing for one that is', async () => {
     const same = harness({
       kind: 'text',
-      text: `${WATCH_ALL}[rereview]\non_new_commits = true\nquiet_minutes = 10\n`,
+      text: `${WATCH_ALL}[rereview]\non_new_commits = true\nquiet_minutes = 5\n`,
     })
     assert.ok(!(await same.run('status')).out.includes('rereview.'))
     const h = harness({

@@ -693,7 +693,6 @@ export async function reDecideHold(
       headSha: pull.headSha,
       labels: pull.labels,
       authorLogin: pull.author.login,
-      authorIsBot: pull.author.isBot,
       repositoryId: pull.repositoryId,
       closed: false,
     },

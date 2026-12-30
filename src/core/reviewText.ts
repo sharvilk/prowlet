@@ -6,6 +6,7 @@
 // string is PRowlet's own. Only two kinds of links are written: a file at the commit that was read, and PRowlet's own
 // repository.
 
+import { NOT_APPROVED_SENTENCES } from './approvalGates.js'
 import { commandSafe, withoutOrders } from './markup.js'
 import type { FileKind } from './fileKinds.js'
 import {
@@ -125,7 +126,7 @@ export type ReviewTextInput = {
   merged: { laterHead: boolean } | null
   askedAgain: boolean
   /** This review also takes back an earlier request for changes. */
-  tookBack: boolean
+  tookBack: boolean | 'can_follow'
   fixFirst: readonly TextFinding[]
   /** Questions that have to be answered before merging: they could not be settled, so none of them is a fix. */
   toAnswer: readonly TextFinding[]
@@ -166,6 +167,8 @@ export type ReviewTextInput = {
   notApproved: NotApproved | null
   /** A request for changes of the reviewer's own stays because this review's second reading did not finish. */
   requestStill?: true
+  /** A request for changes of the reviewer's own stands on the pull request. */
+  requestOpen?: true
   /** The safety scan matched: where. `places` null: an earlier review of this commit says where. */
   scan: { places: readonly ScanPlaceText[] | null; more: number } | null
   /** Invisible characters in the added code. */
@@ -563,7 +566,15 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
   const still = input.requestStill
     ? `The request for changes still stands until a review finishes the second, deeper reading and finds none of its problems and nothing new at its level; @${input.ownerLogin} can also dismiss it.`
     : null
-  return [...commentSentences(input), still]
+  const said = [...commentSentences(input), still]
+  // A request that stands is said whatever this review would ask for, unless a sentence above already says so.
+  const open =
+    input.requestOpen === true &&
+    still === null &&
+    !said.join(' ').includes(NOT_APPROVED_SENTENCES.request_standing)
+      ? `${NOT_APPROVED_SENTENCES.request_standing}; @${input.ownerLogin} can dismiss it.`
+      : null
+  return [...said, open]
 }
 
 function commentSentences(input: ReviewTextInput): (string | null)[] {
@@ -757,6 +768,12 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
   ]
 }
 
+const TOOK_BACK_LINES = {
+  gone: 'The earlier request for changes is taken back: the problems it listed are not in this commit.',
+  later:
+    'The earlier request for changes is taken back: none of the problems it listed is a reason to ask for changes now.',
+}
+
 function lead(input: ReviewTextInput): string {
   const sentences =
     input.result === 'changes_requested' || input.result === 'request_stands'
@@ -774,9 +791,7 @@ function lead(input: ReviewTextInput): string {
       : `${readInPart(input.read)}.`
   return [
     input.askedAgain ? 'Reviewed again, as asked.' : null,
-    input.tookBack
-      ? 'The earlier request for changes is taken back: the problems it listed are not in this commit.'
-      : null,
+    input.tookBack === false ? null : TOOK_BACK_LINES[input.tookBack === true ? 'gone' : 'later'],
     ...sentences,
     amount,
   ]

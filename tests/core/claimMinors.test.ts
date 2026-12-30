@@ -142,14 +142,14 @@ describe('the callers that keep the older meaning', () => {
     assert.equal(kindOf({ category: 'correctness', lens: 'intent', claim: false }), 'intent')
   })
 
-  it('a claim-tagged minor question is still not a plain minor question', () => {
+  it('a claim-tagged minor question is a plain minor question too', () => {
     const panel = outcomeOf({
       unexamined: [finding('Q1', { severity: 'minor', claim: true })],
     }).panel
     const v = panelVerdict(panel)
     assert.ok(v.ok)
     assert.equal(v.verdict.questions, 1)
-    assert.equal(v.verdict.questionMinors, 0)
-    assert.equal(approvesWithMinors(v.verdict, null), false)
+    assert.equal(v.verdict.questionMinors, 1)
+    assert.equal(approvesWithMinors(v.verdict, null), false, 'nobody answered that it can follow')
   })
 })

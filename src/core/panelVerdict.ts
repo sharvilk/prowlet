@@ -59,7 +59,7 @@ import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './pu
 import {
   SEVERITIES,
   isIntentFinding,
-  isIntentOrClaimFinding,
+  claimQuestionHolds,
   isSecurityFinding,
   scrubText,
   weighsAsSecurity,
@@ -78,6 +78,8 @@ export type PanelVerdict =
       splitSeverity: 'minor' | 'major' | 'blocker' | null
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
+      /** No entry asks for changes, and one would if the pull request's text did not name its risk as accepted. */
+      unasked?: readonly string[]
       findings: PublishFindings
       /** How the earlier findings stand, for the body's "since the last review" section and the owner's notice; null when there were none. */
       since: Since | null
@@ -449,12 +451,20 @@ export function panelVerdict(
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
-  // A question tagged as an unmet claim is never a plain minor question, whatever its severity.
+  // the entries that would ask but for the sentence that accepts the risk, when nothing else asks
+  const unasked =
+    options.requestLevels !== undefined && requesting?.length === 0
+      ? requestingEntries(
+          listed,
+          panel.blocking.map(({ acceptedInText: _, ...finding }) => finding),
+          options.requestLevels,
+        )
+      : []
   const minorQuestions = panel.dropped.filter(
     (finding) =>
       isQuestion(finding) &&
       weightOf(finding) === 'minor' &&
-      !isIntentOrClaimFinding(finding.lens, finding.claim),
+      !claimQuestionHolds(finding.category, finding.lens, finding.claim),
   )
   const plainMinors = listed.blocking.filter((entry) => isMinorEntry(entry, panel.blocking, listed))
   const fixFirst = firstList(listed, plainMinors, minorQuestions)
@@ -463,6 +473,7 @@ export function panelVerdict(
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
+    ...(unasked.length === 0 ? {} : { unasked }),
     findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),

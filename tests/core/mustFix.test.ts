@@ -233,7 +233,7 @@ const KINDS: Record<string, (answer: MustFix | undefined) => Finding> = {
 
 /** The kinds a "no" lets through: as a finding, and as a question the verifier could not settle. */
 const PLAIN = ['minor', 'intent minor', 'minor about security']
-const PLAIN_ASKED = ['minor', 'minor about security']
+const PLAIN_ASKED = ['minor', 'intent minor', 'minor about security']
 
 describe('the golden table: a finding, its answer and the mode', () => {
   for (const [kind, of] of Object.entries(KINDS)) {
@@ -327,7 +327,7 @@ describe('the count of minors', () => {
       const v = panelVerdict(panel)
       assert.ok(v.ok)
       assert.equal(v.findings.questions.length, 1)
-      assert.deepEqual(v.findings.fixFirst, lens === 'correctness' ? undefined : ['F1'], lens)
+      assert.deepEqual(v.findings.fixFirst, lens === 'security' ? ['F1'] : undefined, lens)
     }
   })
 

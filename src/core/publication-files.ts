@@ -325,6 +325,20 @@ function isInertDocument(p: string, chartRoots: string[]): boolean {
   return DOCUMENT_BASE_NAMES.test(name) || folders.includes('docs') || folders.includes('doc')
 }
 
+/** A document named for secrets and nothing more: the name, then a document's ending. */
+const DOCUMENT_ABOUT_SECRETS = /^(secrets?|credentials?)\.(md|markdown|rst|adoc|asciidoc)$/
+
+/** Whether a lower-case path is such a document, outside the folders tools load instructions from. */
+function isAboutSecrets(p: string): boolean {
+  return (
+    DOCUMENT_ABOUT_SECRETS.test(baseName(p)) &&
+    !p
+      .split('/')
+      .slice(0, -1)
+      .some((folder) => INSTRUCTION_FOLDERS.has(folder))
+  )
+}
+
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
 function* matchingKinds(
   raw: string,
@@ -404,11 +418,14 @@ function* matchingKinds(
   ) {
     yield 'migration'
   }
+  // A document can be ABOUT secrets without holding any, so one so named is not a secrets file. Every other file so
+  // named stays one (source and scripts too: nothing reads a change's own text for secrets), and so does everything in
+  // a `secrets`, `.secrets`, `.aws` or `.ssh` folder.
   if (
     /^\.env($|\.)/.test(name) ||
     /\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg|asc)$/.test(name) ||
     /^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.pub)?$/.test(name) ||
-    /^(secrets?|credentials?)(\.|$)/.test(name) ||
+    (!isAboutSecrets(p) && /^(secrets?|credentials?)(\.|$)/.test(name)) ||
     /(^|[._-])(secrets?|credentials?)([._-][\w-]*)?\.(json|ya?ml|toml|env|ini|txt|properties)$/.test(
       name,
     ) ||
@@ -626,6 +643,15 @@ export const DOCS_TEXT_NAMES: ReadonlySet<string> = new Set([
   'changelog.txt',
   'changes.txt',
   'history.txt',
+])
+
+/** Markdown in these folders is loaded by tools as instructions, so it is not documentation. */
+export const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
+  'commands',
+  'agents',
+  'rules',
+  'prompts',
+  'skills',
 ])
 
 /** Files with an ordinary extension that run at build, test or install time, wherever they sit. */

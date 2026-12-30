@@ -2750,6 +2750,23 @@ const joinedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
   return joinLinkedEarlier(earlierFindingsOf({ headSha: RAISED, findings }), { findings })
 }
 
+describe('two records of one finding and a risk the text accepts', () => {
+  const ACCEPTED = { text: 'h1' }
+  const two = (first: Partial<KeptFinding>, second: Partial<KeptFinding>): EarlierFinding[] =>
+    earlierFindingsOf({
+      headSha: RAISED,
+      findings: [keptOf({ id: 'F1', ...first }), keptOf({ id: 'F2', ...second })],
+    })
+
+  it('are accepted only when both were', () => {
+    const accepted = { severity: 'blocker', acceptedInText: ACCEPTED }
+    const both = two(accepted, { acceptedInText: ACCEPTED })
+    assert.equal(both.length, 1)
+    assert.deepEqual(both[0]?.acceptedInText, ACCEPTED)
+    assert.equal(two(accepted, {})[0]?.acceptedInText, undefined)
+  })
+})
+
 /** A new finding as a lens reports it. */
 let reportedCount = 0
 const reported = (title: string, over: Record<string, unknown> = {}): unknown => ({
@@ -3248,7 +3265,7 @@ describe('a new finding takes in one earlier finding at most', () => {
 
 /** Findings the earlier review confirmed, so a request for changes may rest on them. */
 const confirmedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
-  const findings = records.map((over) => keptOf(over))
+  const findings = records.map((over) => keptOf({ mustFix: { must: true, why: '' }, ...over }))
   const record = { findings, coverage: VERDICTS_KEPT }
   return joinLinkedEarlier(earlierFindingsOf(record), record)
 }

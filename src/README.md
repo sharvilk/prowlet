@@ -1634,7 +1634,10 @@ yet measured on the installed version); with no `offset` it starts at line 1. On
 default. A field the call gave that is not a whole number in range (a string, a fraction, a negative, `null`, a `limit` of
 0) marks the record `invalidWindow` and the Read covers nothing (counted in `readsInvalidWindow`), so a malformed window is
 never credited as the default one. No window is credited with more than 2000 lines, so a `limit` of a billion covers the
-same as the default: the tool's real per-call cap is not measured, and lines it did not return are never credited. A Read
+same as the default: the tool's real per-call cap is not measured, and lines it did not return are never credited. Where
+Claude Code says a Read returned less than it was asked for (a whole-file Read over its token cap returns a first page,
+one past the end returns a warning), the call keeps how many lines came (`shown`) and covers only those, or nothing when
+they cannot be told. A Read
 is counted once, under its first reason: outside the checkout, then an unusable window. A path ending in a slash names a
 folder and covers nothing.
 Reads of one file are merged, so two calls can together cover a hunk. A Read that failed, has no result, or names a path
@@ -1830,8 +1833,8 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │     `approval_mode`, and budget is left?  `read_docs_and_tests = false` skips; no ─► skip [7]
    ▼ yes
  [7] reading            one small pass, at most one per review, with its own 2-minute limit: Reads the unread
-   │                    documentation and test files whole (at most 8 files, each changed only within its first 2000
-   │                    lines); its answer is never read and adds no finding; a file counts as read in full only
+   │                    documentation and test files (at most 8; whole, or by the changed ranges where one Read
+   │                    cannot return the file); its answer is never read and adds no finding; a file counts as read in full only
    │                    when the coverage proof sees a successful Read of every changed hunk; a pass that fails in an
    │                    ordinary way counts nothing and the guard holds as before
    ▼

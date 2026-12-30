@@ -76,12 +76,18 @@ export type PanelRunSpec = {
   }[]
 }
 
+const MUST = { must: true, why: '' } as const
+
 const asPanelFinding = (
   f: Finding,
   verdict: PanelFinding['verdict'],
   lens: LensName,
   stance: 'agree' | 'dispute' | null = null,
 ): PanelFinding => ({
+  // a real verifier answers for what it confirms above a minor; a fixture that means "no answer" removes it afterwards
+  ...(verdict === 'confirmed' && (f.severity === 'major' || f.severity === 'blocker')
+    ? { mustFix: MUST }
+    : {}),
   ...f,
   lens,
   group: null,

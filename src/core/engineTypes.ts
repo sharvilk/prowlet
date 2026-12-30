@@ -17,6 +17,8 @@ export type FindingVerdict = {
   severity?: Severity
   /** Whether it must be fixed before the merge; absent when the answer did not say with a boolean, or refuted it. */
   mustFix?: MustFix
+  /** Its "accepted_in_text" as written: only ever compared with the title and description, never kept or posted. */
+  acceptedQuote?: string
   /** Set when the refuter confirmed the finding but it rests on something the checkout does not show: it is then "unsure". */
   outside?: true
 }

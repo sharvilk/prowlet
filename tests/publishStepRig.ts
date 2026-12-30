@@ -439,6 +439,10 @@ export function build(over: Setup = {}) {
               if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
               return gone ? null : over.requestRow === undefined ? null : over.requestRow
             },
+            rowForHead: () => {
+              if (over.requestLogged === 'throws') throw new Error('the ledger cannot be used')
+              return over.requestLogged === 'already'
+            },
             ids: () => {
               if (over.requestRow === 'throws') throw new Error('the ledger cannot be read')
               const row = over.requestRow

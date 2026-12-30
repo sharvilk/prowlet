@@ -3,7 +3,7 @@
 //
 //   [rereview] keep_review_days ──resolveRereview──► { keepReviewDays, onNewCommits, quietMinutes }
 //              on_new_commits                         (true unless set: a push brings the pull request back)
-//              quiet_minutes                          (10 unless set: how long the new head must stay the head first)
+//              quiet_minutes                          (5 unless set: how long the new head must stay the head first)
 //   now + keepReviewDays + pull_retention rows ──pullsPastRetention──► the pull requests whose records and turns go
 //
 // A pull request counts only once it is known to be closed (`closedAt` set). One that is still open, or whose state
@@ -24,7 +24,7 @@ export type RereviewSettings = {
 
 export const DEFAULT_KEEP_REVIEW_DAYS = 7
 export const DEFAULT_ON_NEW_COMMITS = true
-export const DEFAULT_QUIET_MINUTES = 10
+export const DEFAULT_QUIET_MINUTES = 5
 export const DEFAULT_REREVIEW: RereviewSettings = {
   keepReviewDays: DEFAULT_KEEP_REVIEW_DAYS,
   onNewCommits: DEFAULT_ON_NEW_COMMITS,

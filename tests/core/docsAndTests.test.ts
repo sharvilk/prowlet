@@ -3,7 +3,12 @@ import { describe, it } from 'node:test'
 
 import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { READ_PASS_MAX_FILES, isDocOrTestFile, readTargets } from '../../src/core/docsAndTests.js'
+import {
+  READ_PASS_MAX_FILES,
+  isDocOrTestFile,
+  readPassTakes,
+  readTargets,
+} from '../../src/core/docsAndTests.js'
 import type { ChangedFile } from '../../src/core/publication-types.js'
 
 const file = (path: string, over: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -337,5 +342,40 @@ describe('readTargets', () => {
       readTargets(coverageOf(some, []), changed(some), plain(some))?.length,
       READ_PASS_MAX_FILES,
     )
+  })
+})
+
+describe('which unread files the reading pass can be given', () => {
+  const unreadAt = (path: string, ...lines: number[]) => ({
+    path,
+    hunks: lines.map((line) => ({ start: line, end: line, covered: false })),
+    read: false,
+    covered: false,
+  })
+  const spread = Array.from({ length: 9 }, (_, i) => 1000 * (i + 1))
+
+  it('takes a long document or test file with few changed ranges, and nothing it did not before', () => {
+    // [path, changed lines, too long in bytes, text, is taken]
+    const table: [string, number[], boolean, string | null, boolean][] = [
+      ['docs/g.md', [10], false, 'Words.', true],
+      ['docs/g.md', [10], true, 'Words.', true],
+      ['docs/g.md', [5000], false, 'Words.', true],
+      ['tests/a.test.ts', [10, 9000], true, null, true],
+      ['docs/g.md', spread.slice(0, 1), false, 'Words.', true],
+      ['docs/g.md', spread, true, 'Words.', false],
+      ['docs/g.md', spread, false, 'Words.', false],
+      ['docs/g.md', [10], true, null, false],
+      ['docs/g.md', [10], true, 'import x from "y"', false],
+      ['config/settings.json', [10], true, null, false],
+      ['src/a.ts', [10], true, null, false],
+      ['AGENTS.md', [10], true, 'Words.', false],
+    ]
+    for (const [path, lines, large, text, taken] of table) {
+      assert.equal(
+        readPassTakes(unreadAt(path, ...lines), [file(path)], text, large),
+        taken,
+        `${path} ${lines.join()} ${large} ${String(text)}`,
+      )
+    }
   })
 })

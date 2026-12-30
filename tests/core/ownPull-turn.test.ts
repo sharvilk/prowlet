@@ -124,25 +124,30 @@ describe('a review the owner asked for on their own pull request', () => {
 })
 
 describe('a review of a pull request a bot opened, on a repository that approves', () => {
-  it('spends nothing on an approval: the reviewer is told none can come of it, and none is made', async () => {
-    // GitHub lists the bot's pull request as asking for the owner, like anyone's
-    w.gh.on('/search/issues', json(200, searchJson([{ number: 1 }])))
-    w.gh.on(
-      '/repos/acme/api/pulls/1$',
-      json(200, pullJson({ number: 1, head: HEAD1, author: 'dependabot[bot]', users: [OWNER] })),
-    )
-    const told: (boolean | undefined)[] = []
-    const reviewer: BootOptions['reviewer'] = (given) => {
-      told.push(given.approvingRepository)
-      return panelReview({ kept: [] })
-    }
-    const first = await boot(w, { reviewer })
-    await first.start(APPROVE, 1)
-    const asked = await first.ask(APPROVE)
-    assert.equal(asked.code, 0, asked.out)
-    const second = await boot(w, { reviewer })
-    await second.start(APPROVE, 2)
-    assert.deepEqual(told, [false])
-    assert.deepEqual([w.writes.createApprovalReview, w.writes.createCommentReview], [0, 1])
-  })
+  for (const [who, author] of [
+    ['a bot', { author: 'dependabot[bot]' }],
+    ['a member', { author: 'sam-author', association: 'MEMBER' }],
+  ] as const) {
+    it(`goes the same way for ${who}: the reviewer is told an approval can come of it`, async () => {
+      w.gh.on('/search/issues', json(200, searchJson([{ number: 1 }])))
+      w.gh.on(
+        '/repos/acme/api/pulls/1$',
+        json(200, pullJson({ number: 1, head: HEAD1, users: [OWNER], ...author })),
+      )
+      const told: (boolean | undefined)[] = []
+      const reviewer: BootOptions['reviewer'] = (given) => {
+        told.push(given.approvingRepository)
+        return panelReview({ kept: [] })
+      }
+      const first = await boot(w, { reviewer })
+      await first.start(APPROVE, 1)
+      const asked = await first.ask(APPROVE)
+      assert.equal(asked.code, 0, asked.out)
+      const second = await boot(w, { reviewer })
+      await second.start(APPROVE, 2)
+      assert.deepEqual(told, [true])
+      // this world lacks what an approval needs beside the author, so both end as a Comment
+      assert.deepEqual([w.writes.createApprovalReview, w.writes.createCommentReview], [0, 1])
+    })
+  }
 })

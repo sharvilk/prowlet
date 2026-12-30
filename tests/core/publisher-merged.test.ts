@@ -392,7 +392,7 @@ describe('a pull request merged or closed between the last look and the write', 
       assert.deepEqual(await times([], ['stop'], 'no'), { looks: 2, kind: 'posted', logged: false })
     })
 
-    it(`asks the last look of ${name} again when the second read says a bot opened it`, async () => {
+    it(`does not ask the last look of ${name} again for the kind of author, which no gate reads`, async () => {
       const made = build(name, open)
       let reads = 0
       const seen: boolean[] = []
@@ -406,7 +406,7 @@ describe('a pull request merged or closed between the last look and the write', 
         },
       } as PublishInput
       await publish(input)
-      assert.deepEqual(seen, [false, true])
+      assert.deepEqual(seen, [false])
     })
   }
 

@@ -51,6 +51,7 @@ function status(state: State): void {
   const lines = [
     `switch: ${off ? 'off: every would-be request for changes is a Comment; `prowlet request-changes on` turns it on' : "on: requesting is up to the repository's own setting and the other gates; `prowlet request-changes off` turns it off"}`,
     `note: ${KEPT}`,
+    'a request is made only for a confirmed problem, at its level, that must be fixed before merging',
     ...standing(state, current.paused),
   ]
   const opted = config.watch.repos.filter((r) => r.settings.requestChanges === true)
