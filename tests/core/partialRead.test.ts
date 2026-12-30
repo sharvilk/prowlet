@@ -103,6 +103,17 @@ describe('a Read that returned part of a file', () => {
     )
   })
 
+  it('takes the smaller number when the banner and the structured output differ', () => {
+    for (const [banner, lines] of [
+      [620, 901],
+      [900, 621],
+    ] as const) {
+      const content = `${BANNER(banner)}\n1\ta`
+      assert.equal(read(620, content, page(lines)).covered, true)
+      assert.equal(read(621, content, page(lines)).covered, false)
+    }
+  })
+
   for (const [name, content] of [
     ['a banner that names no lines', LONG_LINES],
     ['a banner it cannot read', '[Truncated: PARTIAL view \u2014 something new]'],
