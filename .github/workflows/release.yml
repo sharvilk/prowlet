@@ -144,7 +144,8 @@ jobs:
         run: node scripts/leak-scan.mjs --require-needles
 
       # The two halves of `pnpm stage`, so that lint, the tests and the build, with every dev dependency, run without
-      # the secret in their environment.
+      # the secret in their environment. They share this job's disk with the next step, so this narrows what a hostile
+      # dependency could reach and does not close it: that would take a job of its own.
       - name: Run the full check
         run: pnpm check
 

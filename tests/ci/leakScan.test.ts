@@ -87,12 +87,9 @@ describe('the tracked-tree leak scan', () => {
     assert.doesNotMatch(out.report, /zz-needle/i)
   })
 
-  it('skips an untracked file and a binary file, and counts a tracked file and a link inside the tree once each', async () => {
+  it('skips an untracked file and a font, and counts a tracked file and a link inside the tree once each', async () => {
     write('src/a.ts', 'clean\n')
-    writeFileSync(
-      join(tree, 'image.bin'),
-      Buffer.from([0, 1, 2, 122, 122, 45, 110, 101, 101, 100, 108, 101]),
-    )
+    writeFileSync(join(tree, 'font.woff2'), Buffer.from('wOF2\0\x01\x02', 'latin1'))
     symlinkSync('src/a.ts', join(tree, 'link.ts'))
     await track()
     write('untracked.txt', 'zz-needle\n')
@@ -120,9 +117,45 @@ describe('the tracked-tree leak scan', () => {
       assert.match(out.report, /leak-scan: photo\.jpg holds a comment\n/)
       assert.doesNotMatch(out.report, /secret-place|clean\.jpg/)
     }
+    const { report } = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.match(report, /jpegtran -copy none .*optipng -strip all/, 'says how to take it out')
     rmSync(join(tree, 'photo.jpg'))
     await track()
-    assert.equal((await scan({ LEAK_SCAN_EXTRA: NEEDLES })).code, 0, 'control: the clean one')
+    const clean = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(clean.code, 0, 'control: the clean one')
+    assert.doesNotMatch(clean.report, /jpegtran/)
+  })
+
+  it('refuses a binary file of a kind it cannot read, whatever its name, with needles or without', async () => {
+    write('a.txt', 'clean\n')
+    // how a WebP and an iPhone's HEIC start, one of them named as if it were a JPEG
+    writeFileSync(join(tree, 'photo.jpg'), Buffer.from('RIFF\x10\0\0\0WEBPVP8 ', 'latin1'))
+    writeFileSync(join(tree, 'phone.heic'), Buffer.from('\0\0\0\x18ftypheic', 'latin1'))
+    await track()
+    for (const env of [{ LEAK_SCAN_EXTRA: NEEDLES }, { REQUIRE_NEEDLES: 'false' }]) {
+      const out = await scan(env)
+      assert.equal(out.code, 1, out.report)
+      for (const name of ['photo\\.jpg', 'phone\\.heic']) {
+        assert.match(
+          out.report,
+          new RegExp(`${name} is a binary file of a kind this scan cannot read`),
+        )
+      }
+    }
+  })
+
+  it('looks for the needles in the bytes of a picture and a font, and prints neither the needle nor a line', async () => {
+    write('a.txt', 'clean\n')
+    const said = Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0 zz-needle ', 'latin1')
+    const start = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, said.length + 2])
+    writeFileSync(join(tree, 'photo.jpg'), Buffer.concat([start, said, Buffer.from([0xff, 0xd9])]))
+    writeFileSync(join(tree, 'font.woff2'), Buffer.from('wOF2\0 zz-needle ', 'latin1'))
+    await track()
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 1, out.report)
+    for (const name of ['photo\\.jpg', 'font\\.woff2'])
+      assert.match(out.report, new RegExp(`${name} holds a private needle in its bytes`))
+    assert.doesNotMatch(out.report, /zz-needle/)
   })
 
   it('walks a folder that is not a repository, skipping node_modules, dist and the needle file', async () => {

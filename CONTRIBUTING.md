@@ -27,7 +27,7 @@ You need macOS, Node 22.15 or newer, and pnpm (through corepack).
 ```bash
 git clone https://github.com/sharvilk/prowlet.git
 cd prowlet
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --ignore-scripts
 pnpm check
 ```
 
@@ -71,6 +71,8 @@ Contributors need nothing for the pre-push hook: it does nothing unless a clone 
 
 - A change to how the window looks makes its pictures again (`pnpm window:pictures`, see
   [the flows' README](tests/window/flows/README.md#the-pictures-in-the-documents)) and commits them with it.
+- A picture is a JPEG or a PNG with nothing in it but the picture. CI refuses one that says where, when or with what it
+  was made, and names the command that takes it out.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`,
   `refactor:`, `chore:`, with an optional scope, such as `fix(publisher): ...`.
 - Branch off `main` with `feature/`, `fix/` or `chore/` and a short name for the change.

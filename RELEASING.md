@@ -208,12 +208,17 @@ Use this only when CI cannot publish (an outage of GitHub Actions or of trusted 
 carries **no provenance attestation**, so that version cannot prove which commit built it; say so in the GitHub release.
 
 1. In a fresh clone, never a working copy: folders are copied from the disk, with whatever files git does not know in
-   them. Check out the commit to release, one on `main`, put the private needles in the clone's gitignored `.leak-needles` file before `pnpm stage`:
+   them. Check out the commit to release, one on `main`:
 
    ```bash
    git clone https://github.com/sharvilk/prowlet.git prowlet-release && cd prowlet-release
    git checkout <sha of the commit>
-   pnpm install --frozen-lockfile
+   pnpm install --frozen-lockfile --ignore-scripts
+   ```
+
+   Then put the private needles in the clone's gitignored `.leak-needles` file, and stage:
+
+   ```bash
    pnpm stage
    ```
 
@@ -236,7 +241,8 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `the tagged commit is not on main` | The tag was pushed on a branch. Tag the merge commit on `main`. |
 | `package-gate: needles: no private leak needles configured` | The `LEAK_SCAN_EXTRA` secret is empty or missing. Set it (or, for a local `pnpm stage`, create the gitignored `.leak-needles`). |
 | `leak-scan: <path>:<line> matches a private needle` | A tracked file holds a private string. Reword it; never loosen the scan. |
-| `leak-scan: <path> holds <kind of part>` | A picture carries metadata or bytes that are not the picture. Save it again without them and commit that. |
+| `leak-scan: <path> holds <kind of part>` | A picture carries metadata or bytes that are not the picture. Take it out with the command in the scan's last line (`jpegtran -copy none` for a JPEG, `optipng -strip all` for a PNG) and commit that; saving the picture again on a Mac adds metadata. |
+| `leak-scan: <path> is a binary file of a kind this scan cannot read` | The tree may hold text, JPEG, PNG and WOFF2 files. Convert the picture (`sips -s format png`, then strip it), or keep the file out. |
 | `package-gate: leak: ...` | A planning id, a private pointer or the owner's name is in a file that would ship (the name is allowed only in `LICENSE`, `NOTICE` and the `author` field). Reword it; do not loosen the gate. |
 | `changelog-section: no "## [<version>]" section` or `... is empty` | `CHANGELOG.md` has no notes for the version. Fix it through a pull request and tag again. |
 | `the artifact is not exactly the tarball listed in SHA256SUMS` | The artifact was altered or has a stray file. Re-run the whole workflow. |

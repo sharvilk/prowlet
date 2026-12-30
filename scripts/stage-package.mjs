@@ -70,13 +70,16 @@ function untrackedSources(folder = root) {
   } catch {
     throw new Error('git cannot list the files it tracks here; stage from a git clone')
   }
-  return listed
-    .split('\0')
-    .filter((path) => path !== '')
-    .map(
-      (path) =>
-        `untracked: ${path} is not tracked by git: remove it, commit it, or stage from a fresh clone`,
-    )
+  return (
+    listed
+      .split('\0')
+      // the Finder leaves this one in any folder it shows, and npm never packs it
+      .filter((path) => path !== '' && !/(?:^|\/)\.DS_Store$/.test(path))
+      .map(
+        (path) =>
+          `untracked: ${path} is not tracked by git: remove it, commit it, or stage from a fresh clone`,
+      )
+  )
 }
 
 /**

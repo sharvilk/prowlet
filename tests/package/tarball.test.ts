@@ -1166,8 +1166,9 @@ describe('the staged package', () => {
         assert.equal(existsSync(target), false, 'nothing is staged')
         rmSync(join(root, path))
       }
-      // a file outside what the package is made of is no matter
+      // a file outside what the package is made of is no matter, nor what the Finder leaves in a folder
       writeFileSync(join(root, 'notes.txt'), 'x\n')
+      writeFileSync(join(root, 'bin', '.DS_Store'), 'x')
       const clean = await stageIt()
       assert.deepEqual(clean.exit, { code: 0, signal: null }, clean.stderr)
     } finally {
@@ -1545,6 +1546,9 @@ describe('the tarball gate: nothing local, no secret and nothing that runs on in
       `ghp_${'Ab1'.repeat(12)}`,
       `npm_${'Ab1'.repeat(12)}`,
       `ASIA${'AB12'.repeat(4)}`,
+      `AROA${'AB12'.repeat(4)}`,
+      ['xoxe', 'Ab1'.repeat(6)].join('-'),
+      `aws_secret_access_key = "${'Ab1/'.repeat(10)}"`,
       ['sk', 'proj', 'Ab1'.repeat(12)].join('-'),
       ['xapp', '1', 'Ab1'.repeat(6)].join('-'),
       `${'-'.repeat(5)}BEGIN RSA PRIVATE KEY${'-'.repeat(5)}`,

@@ -8,7 +8,7 @@
 //            the kinds found that are not part of a picture; [] for a clean one
 //
 // Both are allow lists, so a kind of metadata nobody has named here is refused too. It does not look inside the
-// compressed image data or an ICC colour profile, and it knows no other picture format.
+// compressed image data or an ICC colour profile, and it knows no other picture format: `leak-scan.mjs` refuses those.
 
 import { Buffer } from 'node:buffer'
 
@@ -34,6 +34,10 @@ const PNG_METADATA = {
   iTXt: 'a text chunk',
   eXIf: 'Exif',
 }
+
+/** How to take such a part out. Saving the picture again on a Mac puts one in. */
+export const PICTURE_ADVICE =
+  'take it out of a JPEG with `jpegtran -copy none in.jpg > out.jpg`, out of a PNG with `optipng -strip all in.png` (Homebrew: jpeg-turbo, optipng); saving the picture again on a Mac adds metadata'
 
 const startsWith = (bytes, text) => bytes.subarray(0, text.length).toString('latin1') === text
 
