@@ -1660,6 +1660,13 @@ and hunks read, files not read, `binaryFiles` (exempt media and font files, list
 stream shape, the per-pass 32 MiB output cap, the coverage rules and every failure are in
 [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage).
 
+A call to a name that is no tool at all is a **slip**, not a refused tool. Claude sometimes writes its answer as a
+call to `json` or `},{`; Claude Code answers "No such tool available" and the model goes on. It is a slip only when
+that is the answer and every run of letters and digits in the name is shorter than three characters or one of `json`,
+`xml`, `yaml`, `text`, `answer` or `output`; a name that begins `mcp__`, is over 40 characters, holds a known tool's
+name or names a lookup tool of the pass is not one. A slip holds nothing and is counted on the pass (`slips`). Any
+other call to a tool the pass was not given stays as above.
+
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
 
 ## Big pull requests (`bigFacts.ts`, `bigSplit.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigDeclarations.ts`, `bigReview.ts`)
@@ -3123,7 +3130,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
    5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
    6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
-   7    not opened by a bot           bot_author                approving is left to the reviewer                      a bot opened this pull request, and PRowlet never approves those
+        (no row 7: who opened the pull request is no gate)
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
@@ -3200,11 +3207,9 @@ posted as a short Comment and never approved; it is not a lifting reason, so no 
 not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
 binary is held by `unread`.
 
-**A bot's pull request never approves.** Gate `bot_author` (7) reads `authorIsBot`, which each of the three callers
-takes from the pull request as it read it (`author.isBot`): the decision, the last look before the write and the
-head-move pass. It comes before every gate that could lift by itself, so no approval is ever left waiting for a bot's
-pull request. `wouldApprove` follows the decision, and the turn also reads no file and runs no second reading only for an
-approval (`command-turn.ts`, by the author's login).
+**Who opened the pull request is no gate.** A bot's pull request is approved, commented on and asked for changes by
+the same gates as a member's. The one place that asks about a bot is the trust test before them (row 9 of the decision
+table): GitHub gives a bot no association, so its proof is that its branch is in the repository.
 
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
@@ -3236,7 +3241,7 @@ wait for one that cannot come:
 | --- | --- |
 | `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason). A file only the reading pass opened is not counted, as it does not hold the approval |
 | `label`, `closed`, `base_moved`, `head_moved`, `request_standing` | the reason's own sentence |
-| `bot_author`, `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
+| `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
 | the other `big_*` | what a short Comment says of a large pull request |
 | `light_read`, `not_reread` | the second-reading sentences, where the decision itself gave the reason |
 | `state` | checks alone: the checks sentence; otherwise the state notes are listed |

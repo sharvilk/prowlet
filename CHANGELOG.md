@@ -29,6 +29,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
+- A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
 - A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
   merging. A standing request is taken back for such a problem when a later review says it can follow.
 - When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and

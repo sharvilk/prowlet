@@ -1857,7 +1857,6 @@ export async function approvalLook(
         headSha: live.headSha,
         labels: live.labels,
         authorLogin: live.author.login,
-        authorIsBot: live.author.isBot,
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },

@@ -3747,3 +3747,61 @@ describe('a PASS whose questions are all minor ones, on a pull request whose che
     assert.equal(d.kind, 'draft')
   })
 })
+
+describe('a bot is an author like any other', () => {
+  /** What GitHub gives for each: a member has an association, a bot has none. */
+  const asMember = (i: PolicyInput): PolicyInput => i
+  const asBot = (i: PolicyInput): PolicyInput => ({
+    ...i,
+    facts: {
+      ...i.facts,
+      authorLogin: 'alice',
+      authorAssociation: 'NONE',
+      authorIsBot: true,
+    },
+  })
+  const table: [string, PolicyInput][] = [
+    ['clean', base()],
+    ['a blocker', withVerdict({ gate: 'REVISE', blocking: 1, blockingMajors: 0 })],
+    ['a major', withVerdict({ gate: 'REVISE', blocking: 1 })],
+    ['a nit', withVerdict({ nits: 1 })],
+    ['a question', withVerdict({ questions: 1 })],
+    ['a file not read', withVerdict({ unreadFiles: 1 })],
+    ['a refused tool', withVerdict({ gate: 'STOP', reasons: ['forbidden_tool_attempt'] })],
+    ['too big', withVerdict({ tooBig: true })],
+    ['a moved head', { ...base(), currentHead: 'b'.repeat(40) }],
+    ['a workflow', { ...base(), files: [file('.github/workflows/ci.yml')] }],
+    ['a dependency manifest', { ...base(), files: [file('package.json')] }],
+    ['a secrets file', { ...base(), files: [file('.env')] }],
+    ['a migration', { ...base(), files: [file('db/migrations/1.sql')] }],
+    ['a skip label', { ...base(), labels: ['no-ai-approve'] }],
+    ['paused', { ...base(), paused: true }],
+    ['approving off', { ...base(), optIn: { approve: false, repositoryId: '1001' } }],
+    ['a team request only', withFacts({ requestedOnlyViaTeam: true })],
+    [
+      'checks running',
+      {
+        ...base(),
+        approval: openApproval(HEAD, {
+          state: clearState(HEAD, { checks: 'pending' }),
+        }),
+      },
+    ],
+  ]
+
+  it('gets the same decision as a member over the whole table, on a repository that posts or drafts', () => {
+    for (const [name, input] of table) {
+      for (const publish of ['post', 'draft'] as const) {
+        const one = { ...input, publish }
+        assert.deepEqual(on(asBot(one)), on(asMember(one)), `${name}, ${publish}`)
+      }
+    }
+    assert.equal(approving(asBot(base())).kind, 'approve')
+  })
+
+  it('but a bot’s fork is an outsider’s fork, and a person with no association is not a bot', () => {
+    const forked = asBot(withFacts({ fork: true }))
+    assert.equal(reasonOf(approving(forked)), 'fork')
+    assert.equal(reasonOf(approving(withFacts({ authorAssociation: 'NONE' }))), 'untrusted_author')
+  })
+})

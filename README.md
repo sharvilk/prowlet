@@ -531,16 +531,12 @@ bot is an account GitHub types as one, or one whose name ends in `[bot]`.
 
 ```text
  a bot's pull request ──► from a fork ─────────────► "needs you", as for any fork
-                      └─► from the repository ─────► posted or drafted as your settings say for a member;
-                                                     never approved
+                      └─► from the repository ─────► decided exactly like a member's
 ```
 
 - GitHub calls a bot no member of the repository. A bot can only push a branch to it when the repository gave its app
-  that right, so its branch is treated like a member's: a Comment where `publish = "post"` (a request for changes where
-  that is on), a private draft otherwise.
-- **PRowlet never approves it**, whatever `approve` and the approval mode say. The Comment says approving is left to the
-  reviewer; your notice says why. For a name that ends in `[bot]` nothing is spent on the extra reading that only an
-  approval needs.
+  that right, so its branch is treated like a member's: the same gates decide whether it gets a Comment, a draft, a
+  request for changes or an approval. A change to dependencies, workflows, secrets or migrations still needs you.
 - An order to a bot (`@dependabot recreate`) in the pull request's text or a finding is never posted as one: the name is
   set apart from the word after it, in a sentence, in code and in a drawing. PRowlet mentions nobody but you.
 - It waits in line like anybody's, and a new commit brings a follow-up like anybody's: a bot that rebases its pull
@@ -764,7 +760,6 @@ about what the pull request says, its title or description; where that cannot be
 | Open questions that are all plain minors (rated minor, not from the security lens, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments, when each can follow the merge | approves with comments |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
 | A finding lowered to a nit | approves | approves | approves |
-| A pull request a bot opened, whatever its review says | Comment | Comment | Comment |
 | A request for changes still standing: PRowlet's own, another reviewer's (unless `hold_for_others = false`), or one you wrote by hand | Comment | Comment | Comment |
 
 A review that lists minors the mode approves with comments (minor questions among them, also when they are all it lists), and that was stopped only because checks on the pull request were still running, waits for them: it is posted as a Comment as before, and when the checks pass and every gate above holds again PRowlet approves the same commit with a short approval that says the comments are in its earlier review. If the checks fail, the commit changes, the pull request closes or the mode no longer approves those minors, the wait ends and the Comment stands; a wait older than 6 hours ends too, and never approves, even if every gate holds by then. A review that lists many minors is held only while its stored verdict and the fingerprints of its minors fit in a small limit; otherwise it stays a Comment. A conflict, a draft or another reviewer's request for changes does not wait this way.

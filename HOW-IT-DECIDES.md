@@ -162,22 +162,21 @@ the first look would then go unread.
 
 **Setting:** `own_pull_requests` in `[watch]`, or for one repository.
 
-### A pull request a bot opened is reviewed, and never approved
+### A bot is an author like any other
 
-**Released in 0.1.0-beta.30.** Dependabot, an agent app or any other bot that asks for your review is reviewed like a person. Its
-review is posted or drafted by your repository's settings, as a member's would be, unless it comes from a fork, which
-stays with you. PRowlet never approves one.
+**Not released yet.** Dependabot, an agent app or any other bot that asks for your review is reviewed, commented on,
+asked for changes and approved by the same rules as a person, unless it comes from a fork, which stays with you.
+Changes to dependencies, workflows, secrets and migrations need you, whoever opened them.
 
 ```text
  a bot asks ──► fork? ── yes ──► you
-                  └──── no ───► Comment, draft or request for changes; never an approval
+                  └──── no ───► the same gates as a member's pull request
 ```
 
-**Why.** A change does not get safer because a program wrote it. GitHub calls a bot no member of the repository, but it
-can only push a branch there when the repository gave its app that right. The approval stays yours.
+**Why.** What is reviewed is the change. GitHub calls a bot no member of the repository, but it can only push a branch
+there when the repository gave its app that right.
 
-**Considered:** leaving every bot alone, as before, which left those requests waiting with nothing said; and treating a
-bot as an outside author, which would have put every dependency update in your "needs you" list.
+**Before.** 0.1.0-beta.30 reviewed a bot's pull request and never approved it.
 
 **Setting:** `authors` in `[skip]` leaves one out.
 

@@ -46,7 +46,6 @@ import {
   shortSha,
   watchFailureDetail,
 } from './history.js'
-import { isBotAccount } from './github-parse.js'
 import { headWatch } from './headWatch.js'
 import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalHolds.js'
 import {
@@ -1149,8 +1148,6 @@ export async function claimAndReview(
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   // never approved, so nothing of the approval path is prepared or paid for
   const own = isOwnPull(job.author, watcherState(store, deps.account).login)
-  // a bot's pull request is never approved, so nothing is spent on what only an approval needs
-  const unapprovable = own || isBotAccount(job.author)
   /** What the publish step decides from, read as they are when asked: before a second reading, and again at the end. */
   const decisionFacts = () => ({
     foldDuplicates: config.publishing.foldDuplicates,
@@ -1258,14 +1255,14 @@ export async function claimAndReview(
         refutedHoldsApproval: repoSettings.refutedHoldsApproval,
         loweredHoldsApproval: repoSettings.loweredHoldsApproval,
         approvalPossible:
-          !unapprovable &&
+          !own &&
           repoSettings.approve &&
           repoSettings.approveRequiresFullRead &&
           repoSettings.publish === 'post' &&
           approvalsOnAtStart(store),
         // not the owner's switch: it can be turned on while the review runs
         approvingRepository:
-          !unapprovable &&
+          !own &&
           repoSettings.approve &&
           repoSettings.publish === 'post' &&
           job.commentOnly === undefined,

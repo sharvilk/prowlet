@@ -1639,9 +1639,8 @@ async function readAgain(
   return live
 }
 
-/** What the gates before a write read of the pull request besides its state and head: its labels, and whether a bot opened it. */
-const gatedOf = (live: LivePull): string =>
-  JSON.stringify([[...live.labels].sort(), live.author.isBot])
+/** What the gates before a write read of the pull request besides its state and head: its labels. */
+const gatedOf = (live: LivePull): string => JSON.stringify([...live.labels].sort())
 
 /** What changed on the pull request since `first` was read; null when nothing that matters here did. */
 type ChangedSince =
@@ -1655,8 +1654,8 @@ type ChangedSince =
 
 /**
  * The second read of an approval or a request for changes, right before its record. A merge takes the merged path; a
- * close, a new commit and a draft end as they do at the first read; other labels, or another kind of author, are looked at
- * again, since either may forbid the write; and `unreadable`, when it cannot be told, holds the approval or the request back.
+ * close, a new commit and a draft end as they do at the first read; other labels are looked at
+ * again, since they may forbid the write; and `unreadable`, when it cannot be told, holds the approval or the request back.
  */
 async function changedSince(input: ReadInput, first: LivePull): Promise<ChangedSince> {
   const live = await readAgain(input)
