@@ -335,6 +335,16 @@ function signIn(code) {
   form.submit()
 }
 
+/** Scrolls the side menu, never the page, until the current screen's row is in it. */
+function showCurrentRow() {
+  const row = side.querySelector('[aria-current="page"]')
+  if (row === null) return
+  const menu = side.getBoundingClientRect()
+  const at = row.getBoundingClientRect()
+  if (at.top < menu.top) side.scrollTop -= menu.top - at.top
+  else if (at.bottom > menu.bottom) side.scrollTop += at.bottom - menu.bottom
+}
+
 function markNav(name) {
   for (const link of document.querySelectorAll('#side nav[aria-label="Screens"] a')) {
     if (link.dataset.screen === name) link.setAttribute('aria-current', 'page')
@@ -1049,6 +1059,8 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     const ref = tabRef(route)
     if (ref !== null) tabs = openTab(tabs, ref)
     drawFrame(inbox, now)
+    // only when a screen opens: a redraw leaves the menu where the reader scrolled it
+    if (moveFocus) showCurrentRow()
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
     poll = readSucceeded(poll, now, before)
