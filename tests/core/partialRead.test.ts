@@ -229,7 +229,14 @@ const OPENED_ONLY = { covered: false, partial: true, opened: true, noRead: false
 
 describe('a Read that did not return the lines of the file', () => {
   it('counts none of them for a structured result that is not text', () => {
-    for (const output of [NOTEBOOK, { type: 'file_unchanged' }, { type: 'parts' }, {}, 'words']) {
+    for (const output of [
+      NOTEBOOK,
+      { type: 'other', file: { numLines: 900 } },
+      { type: 'file_unchanged' },
+      { type: 'parts' },
+      {},
+      'words',
+    ]) {
       assert.deepEqual(readFile('a.ts', output, 210), { ...OPENED_ONLY, asked: ['a.ts'] })
     }
   })
