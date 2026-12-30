@@ -42,9 +42,9 @@ describe('withdrawing an approval', () => {
     }
   })
 
-  it('the messages are three different fixed sentences that name no one and nothing from the pull request', () => {
+  it('the messages are four different fixed sentences that name no one and nothing from the pull request', () => {
     const messages = Object.values(WITHDRAW_MESSAGES)
-    assert.equal(new Set(messages).size, 3)
+    assert.equal(new Set(messages).size, 4)
     for (const message of messages) {
       assert.match(message, /^↩️ Approval taken back: /)
       assert.doesNotMatch(message, /\byou\b/i)

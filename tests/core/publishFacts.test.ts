@@ -12,6 +12,7 @@ import {
   readReviewList,
   requestedTeamsOf,
 } from '../../src/core/publishFacts.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, sha } from '../fixtures/github.js'
 
@@ -106,6 +107,23 @@ describe('findViewerReviews', () => {
     ]) {
       assert.equal((await read([other])).postedForHead, null, JSON.stringify(other))
     }
+  })
+
+  it("does not take PRowlet's dismissed approval for this head's review, so the head can be reviewed again", async () => {
+    const approval = `${titleLine(APPROVED_TITLE)}\n\n${markerFor(HEAD)}`
+    const gone = await read([review({ state: 'DISMISSED', body: approval })])
+    assert.deepEqual([gone.postedForHead, gone.approvedForHead, gone.submitted], [null, null, true])
+    const held = review({ id: 9 })
+    const both = await read([held, review({ state: 'DISMISSED', body: approval })])
+    assert.equal(both.postedForHead, null, 'the Comment the approval was added to is over too')
+    const next = await read([
+      held,
+      review({ state: 'DISMISSED', body: approval }),
+      review({ id: 11 }),
+    ])
+    assert.equal(next.postedForHead, 11, 'the review made afterwards is found')
+    const request = await read([review({ state: 'DISMISSED' })])
+    assert.equal(request.postedForHead, 10, 'any other dismissed review still counts')
   })
 
   it('finds the review of the asked-for attempt only, and any attempt when none is named', async () => {

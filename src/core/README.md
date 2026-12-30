@@ -1795,6 +1795,9 @@ of the same pull request pays for the parts that changed, the pass across and th
                                   second reading
 ```
 
+A kept pass is also bound to the base branch: its hash holds the branch name, so after a move to another base every pass
+runs again.
+
 **What may be taken:** the plan and each part's trace, correctness, intent, security, scrutiny, lighter and skimmed
 pass. Everything else runs again, so the checks that drop or keep a finding always read the newest commit. A kept
 finding is placed on the new diff and sent to the verifier like a fresh one, so one that a commit fixed elsewhere can be
@@ -4593,14 +4596,64 @@ A review already `DISMISSED` is `none`, but only after the same two checks of ow
 id exists and its author is the viewer. Ownership of a dismissed review is judged by id and author alone, because
 a dismissal can rewrite what the body shows; no marker is read for it.
 
-Heads are 40 hex digits, compared lower-cased. There are three reasons to withdraw: the head moved
-(`head_moved_approval_proven`); the owner told PRowlet to stop approving this pull request while the head did not move
+Heads are 40 hex digits, compared lower-cased. There are four reasons to withdraw: the head moved
+(`head_moved_approval_proven`); the head did not move and the pull request's base branch is another than the one the
+approval was made against (`base_moved_approval_proven`, see "The base branch moved" below); the owner told PRowlet to stop approving this pull request while the head did not move
 (`stopped_approval_proven`, only when the facts carry `stop: true`: a `no-ai-approve` or skip label, a skipped author, or a
 repository that no longer approves or posts); and the pull request is closed without merging (`closed_approval_proven`:
 the approval is taken back before the outcome is forgotten, so a pull request that is reopened has no approval of PRowlet's left; closing and
 reopening between two passes is not seen). Merged is checked before heads: a merged pull request is forgotten and a standing approval is left, since it is part of what merged.
 A closed pull request whose approval cannot be proven (the review is gone, dismissed or another author's) is forgotten
 like before. A `stop` that is not a boolean poisons that pull request's facts, like any other wrongly typed field.
+
+### The base branch moved
+
+An approval is for the diff that was read, and the base branch is half of that diff. The head stays the same when an
+author moves a pull request to another base, so the pass compares the base branch too: the job's `base_ref` (the branch
+the review read against) with the pull request's now.
+
+```
+ approved at head H against base A
+        │  the pull request now targets base B, head still H
+        ▼
+ pass: A ≠ B ─► prove the approval is PRowlet's own ─► dismiss it
+        │             failed ─► the owner is told; tried again; nothing queued
+        ▼
+ quiet period (only with on_new_commits), counted from this dismissal
+        ▼
+ the same job is queued again, against B; the approval record for H is removed
+        ▼
+ a full review of B...H ─► may approve again, behind every gate
+```
+
+| What changed on GitHub | What PRowlet does |
+| --- | --- |
+| The base was changed, head the same | Dismisses its approval, then reviews the head again against the new base |
+| The base branch was renamed (the default branch renamed too) | The same: one read shows only another name, so it is taken for a move |
+| Changed and changed back before the pass looked | Nothing |
+| Changed, approval dismissed, changed back before the review was queued | The approval stays dismissed; the head is reviewed against the base it has once the quiet period ends |
+| Changed and dismissed, then you run `prowlet review` | Queued at once, against the base the pull request has when the review starts |
+| Changed while the review was running | A Comment says why it is not approved. The new base is **not** queued by itself, and a re-request does not queue it either: `prowlet review` or a new commit does |
+| Changed, and merged meanwhile | As any merge: the outcome is forgotten |
+| Changed, and closed without merging | As any close: the approval is dismissed, nothing is queued |
+| Changed under a held approval | The hold ends; the new base waits for `prowlet review` or a new commit |
+| Changed while the job waited in the queue | The review reads against the new base |
+| Changed under a request for changes of PRowlet's own | Nothing, as for new commits: only a later review takes it back |
+| Changed after a Comment or a draft | Nothing, until `prowlet review` or a new commit |
+
+Once an approval is found over because of the base, the job says so (`jobs.failure = 'approval:base-moved'`, written
+before the dismissal is sent). From then on it stays over wherever the pull request points: a failed dismissal is still
+tried after a move back, and the head can be reviewed again. A dismissal by GitHub's own branch rule, followed by a move
+back before any pass looked, is not seen at all: that head waits for a new commit, and `prowlet review` says that it was
+reviewed and approved.
+
+The newest review's record is the one everything reads (the window, `prowlet findings`, the chat, a held approval, the
+next follow-up): a job queued again replaces its own record.
+
+The new review is made by the rules a new commit follows: who asked, and the quiet period with `on_new_commits`. The
+approval record of the head is removed only in the step that queues it, after the dismissal is done. PRowlet's own
+dismissed approval, and what it posted on that head before it, no longer count as that head's review, so the new one
+is posted. A finished pass kept for a big review is bound to the base branch, so none read against A is used for B.
 
 ### Malformed input
 
@@ -4658,9 +4711,11 @@ If review 501 were by someone else, or showed a marker for another commit, the o
 | `forget` | `closed_or_merged` | Nothing; no write (a merged pull request's approval is left, and a closed one's was taken back first or could not be proven) |
 | `wait` | `pull_request_is_draft` | Nothing now; a GitHub draft is not re-reviewed, and the next pass looks again |
 | `withdraw` | `head_moved_approval_proven` | PRowlet's approval is dismissed |
+| `withdraw` | `base_moved_approval_proven` | PRowlet's approval is dismissed because the base branch changed |
 | `withdraw` | `stopped_approval_proven` | PRowlet's approval is dismissed because the owner told it to stop |
 | `withdraw` | `closed_approval_proven` | PRowlet's approval is dismissed because the pull request closed without merging, and its outcome is forgotten |
 | `re_review` | `head_moved` | A fresh review of the new head |
+| `re_review` | `base_moved` | A fresh review of the same head against the new base |
 | `needs_you` | `facts_missing` | A pull request with no facts read; nothing is changed |
 | `needs_you` | `facts_mismatch` | Facts for another repository id or number, or two facts for one pull request |
 | `needs_you` | `state_unknown` | A pull request state other than open, closed or merged |
@@ -4861,7 +4916,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
 repository (an unreadable file stops nothing) and the pull request's labels, sets `stop` in the facts, and an approval PRowlet can prove its own
 is dismissed (`stopped_approval_proven`; both label and skip-list tests are the gates' own helpers, `hasLabel` and `onSkipList`). `prowlet approvals off`, a pause and the switch in code are not stops: they stop new approvals and leave standing ones alone.
 
-**Reviews read, and not read.** The viewer's reviews are read only for an approved record that may need withdrawing: the head moved, the pull request is closed, or `stop` is set, and the approval is not already recorded as withdrawn
+**Reviews read, and not read.** The viewer's reviews are read only for an approved record that may need withdrawing: the head or the base branch moved, the pull request is closed, or `stop` is set, and the approval is not already recorded as withdrawn
 (`jobs.approval_settled_at`, set when a dismissal succeeded or the review was found already dismissed, and kept across restarts; the pass supplies a `DISMISSED` fact for it). A failed read leaves the pull request for the next pass.
 
 **A held approval, and what it needs.** A hold exists for a posted Comment whose approval was held back by the pull request's state alone, or by another reviewer's standing request for changes (see "Publishing a review"). It is never dropped while the pull request is open, at the same head and
@@ -5142,7 +5197,7 @@ reviewers once they have reviewed, so without it the claim-time gate would refus
 count goes up by one on every ask. Its earlier outcome and record stay until the new review's own replace them; the
 review record of a job is replaced by the new one.
 
-An approval stays the last word on its head, but only a real one. The requeue is refused when the job's outcome is
+An approval stays the last word on its head, but only a real one (one that ended because the base branch moved is over: see "The base branch moved"). The requeue is refused when the job's outcome is
 `approved` (the sentence says it is approved), when the head has a row in the approval log (an approval was written or
 may have been: the sentence says it already has an approval from PRowlet, or one may be live), or when the job has an
 unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`

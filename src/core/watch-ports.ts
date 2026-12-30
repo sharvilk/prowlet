@@ -465,6 +465,10 @@ export type StoredOutcome = Omit<
   number: number
   /** Milliseconds since 1970, when the outcome was recorded. */
   outcomeAt: number
+  /** The base branch the job was reviewed against; empty counts as unknown. */
+  baseRef: string
+  /** The approval of this outcome ended because the base branch moved: it is over wherever the pull request points now. */
+  baseEnded: boolean
   /** An approved outcome whose approval was withdrawn or found already dismissed: its reviews are not read again. */
   approvalSettled: boolean
 }
@@ -975,6 +979,19 @@ export type WatchStore = NotificationStore & {
   unclaim(id: number, now: number): void
   /** Turns a backlog entry into a queued job (the owner asked for it). Returns false when there is none. */
   promoteBacklog(repo: string, number: number, now: number): boolean
+  /** The base branch and commit a claimed job is reviewed against, where the pull request was moved to another since it was queued. */
+  setJobBase(id: number, baseRef: string, baseSha: string): void
+  /** Records that this done, approved job's approval ended with a move of the base branch. True the first time. */
+  endApprovalForBase(jobId: number): boolean
+  /**
+   * Queues a done job's head again for review against another base branch, once its approval is over (settled): its
+   * approval record is removed, so the new review decides afresh, and its open hold is settled. The earlier outcome
+   * stays until the new review's own replaces it. False, and nothing changes, when the job is not a done, approved
+   * one whose approval is settled.
+   */
+  requeueForNewBase(input: { id: number; baseRef: string; baseSha: string; now: number }): boolean
+  /** Counts this head's quiet period from `now` again, for a change that left the head where it was. */
+  restartQuiet(repo: string, number: number, head: string, now: number): void
   /**
    * The owner asks for a review of a pull request at the head PRowlet knows (the pull request's latest
    * job that was not superseded): a backlog, failed or dropped job goes to `queued` with its attempts

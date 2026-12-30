@@ -1320,7 +1320,13 @@ async function prepareClaimed(
       answered()
       return null
     }
-    const ready = await prepareReviewJob(http, job)
+    let claimed = job
+    // Moved to another base since it was queued: the review reads against the base the pull request has now.
+    if (pull.baseRef !== job.baseRef) {
+      store.setJobBase(job.id, pull.baseRef, pull.baseSha)
+      claimed = { ...job, baseRef: pull.baseRef, baseSha: pull.baseSha }
+    }
+    const ready = await prepareReviewJob(http, claimed)
     answered()
     return commentOnly === undefined ? ready : { ...ready, commentOnly }
   } catch (error) {
