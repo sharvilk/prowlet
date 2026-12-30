@@ -153,7 +153,7 @@ describe('the tail kept of an unrecognised failure', () => {
     })
   })
   it('takes control characters and secrets out', () => {
-    assert.equal(cleanTail('a\u001b[31mb\u0007c\nd\te', 100), 'a[31mbc\nd\te')
+    assert.equal(cleanTail('a\u001b[31mb\u0007c\nd\te', 100), 'abc\nd\te')
     assert.ok(!cleanTail(`token ${SECRET} here`, 100).includes(SECRET))
   })
   it('is attached to every unrecognised kind and to a recognised limit, and to no administrator wording', () => {

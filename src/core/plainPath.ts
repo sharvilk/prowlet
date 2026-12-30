@@ -1,7 +1,7 @@
 // Whether a file name from outside can be shown, or linked to, as it is.
 
 import { removeAddresses, stripHidden } from './markup.js'
-import { redactHomePaths, redactSecrets } from './redact.js'
+import { hasHomePath, redactSecrets } from './redact.js'
 
 const MARKUP_IN_PATH = /[<>`]|\]\(/
 
@@ -19,7 +19,7 @@ export function isPlainPath(path: string): boolean {
     !MARKUP_IN_PATH.test(path) &&
     !hasControl(path) &&
     redactSecrets(path).count === 0 &&
-    redactHomePaths(path).count === 0 &&
+    !hasHomePath(path) &&
     removeAddresses(path).count === 0
   )
 }

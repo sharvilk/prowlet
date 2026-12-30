@@ -15,6 +15,7 @@ import {
   LIMITS,
   quoteTitle,
   safePullRequestUrl,
+  withoutLocal,
 } from './notifyEvent.js'
 import type { HeadlineStyle, NotifyEvent } from './notifyEvent.js'
 
@@ -116,9 +117,10 @@ function count(n: number | undefined): number {
 
 /** The JSON object posted for an event. `style` changes the words of `text` and `content`, never a field of `event`. */
 export function webhookPayload(
-  event: NotifyEvent,
+  raw: NotifyEvent,
   style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
 ): WebhookPayload {
+  const event = withoutLocal(raw)
   const repo = cleanLine(event.repo, LIMITS.repo)
   const number = Number.isInteger(event.number) && event.number >= 0 ? event.number : null
   const title = cleanLine(event.title, LIMITS.prTitle)

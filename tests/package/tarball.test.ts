@@ -1452,3 +1452,63 @@ describe('what the gate expects of the package comes from the committed identity
     }
   })
 })
+
+describe('the tarball gate: nothing local, no secret and nothing that runs on install', () => {
+  let gate: Gate
+  before(async () => {
+    gate = await load<Gate>('package-gate.mjs')
+  })
+
+  it('refuses scripts and every kind of dependency in the staged manifest', () => {
+    for (const field of [
+      'scripts',
+      'dependencies',
+      'optionalDependencies',
+      'peerDependencies',
+      'bundleDependencies',
+      'bundledDependencies',
+    ]) {
+      const problems = gate.checkPackage(pkg({ manifest: { [field]: { a: '1' } } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('manifest:') && p.includes(field)),
+        field,
+      )
+    }
+  })
+
+  it('refuses a home path, a temporary folder or a token in any packed file, with no needle configured', () => {
+    // each is built here, so this file holds none of them
+    for (const planted of [
+      ['', 'Users', 'riley', 'work'].join('/'),
+      ['', 'home', 'riley', 'work'].join('/'),
+      ['', 'private', 'var', 'folders', 'j_', 'abc123def456', 'T'].join('/'),
+      `ghp_${'Ab1'.repeat(12)}`,
+      `npm_${'Ab1'.repeat(12)}`,
+      ['', 'Users', 'riley'].join('\\/'),
+      ['', 'USERS', 'riley'].join('/'),
+      ['', 'Users', 'riley', 'work'].join('-'),
+      ['', 'private', 'tmp', 'claude-501', 'x'].join('/'),
+      ['', 'Volumes', 'Acme', 'x'].join('/'),
+      ['Rileys', 'MacBook', 'Pro'].join('-'),
+    ]) {
+      const problems = gate.checkPackage(pkg({ files: { 'dist/index.js': `// ${planted}\n` } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('local:')),
+        planted,
+      )
+      assert.ok(!problems.join('\n').includes(planted), 'the report repeats it')
+    }
+  })
+
+  it('lets the placeholders in comments pass', () => {
+    const text = ['...', '<name>', 'name', 'x', 'you']
+      .map((n) => ['', 'Users', n].join('/'))
+      .join(' ')
+    assert.deepEqual(
+      gate.checkPackage(
+        pkg({ files: { 'dist/index.js': `// ${text} /home/<name> /var/folders/..\n` } }),
+      ),
+      [],
+    )
+  })
+})

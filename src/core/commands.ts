@@ -298,8 +298,9 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'doctor',
     summary: 'check the logins, token scopes, service and Claude Code version',
     options: {
-      synopsis: '--json | --plain',
-      summary: 'print the results as JSON · list every check in plain lines at a terminal',
+      synopsis: '--json | --plain | --share',
+      summary:
+        'print the results as JSON · list every check in plain lines at a terminal · leave out names and paths, to paste into an issue',
     },
     handler: doctorCommand,
   },

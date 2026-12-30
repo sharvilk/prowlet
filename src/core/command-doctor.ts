@@ -1,4 +1,4 @@
-// `prowlet doctor [--json]`: check everything a first unattended review depends on, and say what
+// `prowlet doctor [--json] [--share]`: check everything a first unattended review depends on, and say what
 // to do about what is not right.
 //
 //   Node version and platform ─ sign-ins and expiry ─ token scopes ─ the service ─ config.toml and the state folder
@@ -14,6 +14,9 @@
 // Exit codes: 0 nothing failed; 1 something failed; 2 a usage error.
 
 import { CHOICES, runDoctor } from './doctor-checks.js'
+import { resolveConfigFile } from './doctor-config.js'
+import { shareable } from './doctor-share.js'
+import type { Known } from './doctor-share.js'
 import type { DoctorStage } from './doctor-checks.js'
 import { OWN_CHECK_ID } from './doctor-own.js'
 import { CHECK_TIMEOUT_MS } from './init-checks.js'
@@ -24,7 +27,7 @@ import { EXIT_FAILED, EXIT_OK, usage } from './command-common.js'
 import { STATE_UNREADABLE } from './doctor-types.js'
 import type { CheckResult, StateView } from './doctor-types.js'
 
-export const DOCTOR_SYNOPSIS = 'doctor [--json]'
+export const DOCTOR_SYNOPSIS = 'doctor [--json] [--share]'
 
 const MARK = { ok: '✔', warn: '!', fail: '✘' } as const
 
@@ -96,14 +99,15 @@ const printed = (r: CheckResult): string[] => [
 export async function doctorCommand(context: CommandContext): Promise<number> {
   const { io, ports } = context
   const { plain, args } = takePlain(context.args)
-  const json = args.length === 1 && args[0] === '--json'
-  if (args.length > 0 && !json) return usage(context, DOCTOR_SYNOPSIS)
+  const json = args.includes('--json')
+  const share = args.includes('--share')
+  if (args.length !== Number(json) + Number(share)) return usage(context, DOCTOR_SYNOPSIS)
   const view = progress({
     io,
     clock: ports.clock,
     env: ports.setup.env,
     terminal: ports.live,
-    plain: plain || json,
+    plain: plain || json || share,
     home: ports.setup.home,
   })
   try {
@@ -112,17 +116,47 @@ export async function doctorCommand(context: CommandContext): Promise<number> {
     view.begin('Checking that PRowlet is well', stages)
     const { store, failure } = await openIfThere(context)
     let results: CheckResult[]
+    let known: Known
     try {
+      known = await namesKnown(context, store)
       results = await runDoctor(ports, store, failure, (stage, found) => {
         if (found === undefined) view.start(stage)
-        else verdict(view, stage, found)
+        else verdict(view, stage, share ? found.map((r) => sharedResult(r, known)) : found)
       })
     } finally {
       store?.close()
     }
-    return report(context, view, results, json)
+    return report(context, view, share ? results.map((r) => sharedResult(r, known)) : results, json)
   } finally {
     view.dispose()
+  }
+}
+
+/** The account and repository names of the settings and the state, so a shared report can replace them. */
+async function namesKnown(context: CommandContext, store: Opened['store']): Promise<Known> {
+  const { app } = context.ports
+  const file = await app.readConfig()
+  const resolved = file.kind === 'text' ? resolveConfigFile(app, file) : null
+  const config = resolved?.ok === true ? resolved.config : null
+  const repos = (config?.watch.repos ?? []).map((r) => r.pattern)
+  try {
+    repos.push(...(store?.listStandingChangeRequests() ?? []).map((r) => r.repo))
+    repos.push(...(store?.listOwnSkips(0) ?? []))
+    repos.push(...(store?.listJobs(['queued', 'reviewing']) ?? []).map((job) => job.repo))
+  } catch {
+    // a state database that cannot be read is reported by its own check
+  }
+  return { account: config?.github.account ?? null, repos }
+}
+
+function sharedResult(r: CheckResult, known: Known): CheckResult {
+  const say = (text: string): string => shareable(text, known)
+  return {
+    id: say(r.id),
+    status: r.status,
+    message: say(r.message),
+    fix: r.fix === null ? null : say(r.fix),
+    details: r.details.map(say),
   }
 }
 

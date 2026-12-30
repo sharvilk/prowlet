@@ -44,14 +44,14 @@ import type { FileFacts, WorkspacePort } from '../core/runner.js'
 import { INSTRUCTION_NAMES } from '../core/sanitize.js'
 import { rejectTempRoot } from '../core/tempRoot.js'
 import type { SanitizeAction, TreeEntry } from '../core/sanitize.js'
+import { WORKSPACE_FOLDER } from '../core/checkoutPath.js'
 import { folderBytes } from './cloneStore.js'
 import { LOOKUP_GIT_ARGS } from '../core/lookupServer.js'
 import type { LookupGit } from '../core/lookupServer.js'
 import { FACTS_FILE } from '../core/lookupFacts.js'
 import type { StoredFacts } from '../core/lookupFacts.js'
 
-/** The folder under the temp location that holds every run's workspace. */
-export const WORKSPACE_FOLDER = 'prowlet-workspaces'
+export { WORKSPACE_FOLDER }
 const RUN_PREFIX = 'run-'
 const CHECK_PREFIX = 'check-'
 const TREE_NAME = 'tree'

@@ -326,7 +326,7 @@ describe('doctor: everything fine', () => {
     const m = await machine()
     const { code, err, out } = await m.doctor('--bogus')
     assert.equal(code, 2)
-    assert.equal(err, 'prowlet: usage: prowlet doctor [--json]\n')
+    assert.equal(err, 'prowlet: usage: prowlet doctor [--json] [--share]\n')
     assert.equal(out, '')
     assert.deepEqual(m.calls, [])
   })
@@ -2009,6 +2009,23 @@ describe('doctor: a state database that cannot be used', () => {
       assert.equal(code, 1)
     } finally {
       rmSync(d2, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('prowlet doctor --share', () => {
+  it('names no account, repository, path, address or process id', async () => {
+    const m = await machine({ config: GOOD_CONFIG, pid: 4242 })
+    for (const args of [['--share'], ['--share', '--json']]) {
+      const { out, err } = await m.doctor(...args)
+      const all = `${out}\n${err}`
+      for (const line of all.split('\n'))
+        assert.doesNotMatch(line, /\bocto\b|example\.com|\b4242\b/i)
+      // the checks; the fixed choices under them name ~/.ssh for everyone
+      assert.ok(!all.split('Your choices')[0]?.split('"choices"')[0]?.includes('~/'), all)
+      assert.ok(!all.includes(HOME), all)
+      assert.doesNotMatch(all, /(?<![\w.:/*-])\/[A-Za-z.]+\//)
+      assert.ok(out.includes('ACCOUNT'), out)
     }
   })
 })

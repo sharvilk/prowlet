@@ -21,7 +21,8 @@
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { waitingDraft } from './pullDetail.js'
-import { readLivePull, findViewerReviews } from './publishFacts.js'
+import { redactShapes } from './redact.js'
+import { readLivePull, findViewerReviews, listReviews } from './publishFacts.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
@@ -59,6 +60,7 @@ export const POST_REFUSALS = {
   headMoved: 'the pull request has a newer commit than the draft; review it again instead',
   draftGone: 'the draft is no longer on GitHub (it was posted or deleted)',
   notOurs: 'the pending review on GitHub is not the draft PRowlet left for this commit',
+  secret: 'the draft holds what looks like a secret; edit it on GitHub and send it there',
 } as const
 
 /** What a failed write says beyond its own sentence when GitHub may still have made the change. */
@@ -146,6 +148,17 @@ export async function postDraftCommand(context: CommandContext, from: PostedFrom
     if (pending.kind === 'none') return refuse(POST_REFUSALS.draftGone)
     if (pending.kind !== 'own' || pending.id !== waiting.reviewId)
       return refuse(POST_REFUSALS.notOurs)
+
+    // Submitting sends no text, so the draft's own text gets the last look here, where it can still be read.
+    let body
+    try {
+      const reviews = await listReviews(http, repo, number)
+      body = reviews?.find((review) => review.id === pending.id)?.body
+    } catch {
+      body = undefined
+    }
+    if (body === undefined) return refuse(POST_REFUSALS.unreadable)
+    if (body !== null && redactShapes(body).count > 0) return refuse(POST_REFUSALS.secret)
 
     const writer = app.submitWriter({ admit: () => true })
     const wrote = await writer.submitPendingReview({

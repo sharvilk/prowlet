@@ -30,14 +30,17 @@ import {
   unwrapGenerated,
   renderProse,
 } from './markup.js'
+import { inRepositoryWords } from './checkoutPath.js'
+import { thisComputer, withoutLocalFacts } from './localFacts.js'
 import { MAX_OUTSIDE_DIFF, outsidePath } from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import type { RedactionKinds } from './redact.js'
 import {
   HOME_EVIDENCE_REMOVED,
   SECRET_EVIDENCE_REMOVED,
-  hasHomePath,
   addKinds,
+  hasHomePath,
+  redactHomeShapes,
   redactHomePaths,
   redactSecrets,
 } from './redact.js'
@@ -293,10 +296,14 @@ type Scrubbed = { text: string; signals: TextSignals }
 /** Whether a text is shown as prose, as a single line of prose (a title), or as code. */
 export type TextKind = 'prose' | 'line' | 'code' | 'diagram'
 
-/** What the text still holds that one cleaning round would remove: a secret, a home path, an address. */
+/**
+ * What the text still holds that must reject it: a secret, a path in a home folder by its shape, an address.
+ * A fact of this computer never rejects an answer, so it is not asked about here.
+ */
 function remaining(text: string): number {
-  const found = cleanOnce(text)
-  return found.secrets + found.homePaths + found.linksRemoved
+  const secrets = redactSecrets(removeSuggestionFences(text))
+  const paths = redactHomeShapes(secrets.text)
+  return secrets.count + paths.count + removeAddresses(paths.text).count
 }
 
 const WWW = /www\./i
@@ -370,13 +377,14 @@ function cleanOnce(input: string): Round {
 }
 
 // Code keeps its text. A home path anywhere in it, as written or as it would read with its character
-// references and escapes decoded, drops the field whole: it quotes a file from outside the checkout. A
-// secret is replaced where it stands. Replacing inside the raw text can cut a character reference in
-// half and leave the rest of a token without its prefix, so when the decoded view shows a secret and
-// the field holds any reference or escape at all, the field is dropped whole instead.
+// references and escapes decoded, drops the field whole: it quotes a file from outside the checkout. A fact of
+// this computer is replaced where it stands. A secret is replaced where it stands. Replacing inside the raw
+// text can cut a character reference in half and leave the rest of a token without its prefix, so when the
+// decoded view shows a secret and the field holds any reference or escape at all, the field is dropped whole.
 function cleanCode(input: string, keepIndent = false): Scrubbed {
   const stripped = stripHidden(input)
-  const hidden = { ...stripped, text: removeSuggestionFences(stripped.text) }
+  // a file of the checkout is the repository's own file, so it keeps its place in the repository
+  const hidden = { ...stripped, text: inRepositoryWords(removeSuggestionFences(stripped.text)) }
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
   const decoded = stripHidden(decodeProse(hidden.text))
   if (hasHomePath(hidden.text) || hasHomePath(decoded.text)) {
@@ -394,9 +402,18 @@ function cleanCode(input: string, keepIndent = false): Scrubbed {
       }
     }
   }
-  const plain = redactSecrets(hidden.text)
+  const secrets = redactSecrets(hidden.text)
+  const plain = redactHomePaths(secrets.text)
   const text = keepIndent ? trimDiagram(plain.text) : plain.text.trim()
-  return { text, signals: { ...signals, secrets: plain.count, redactionKinds: plain.kinds } }
+  return {
+    text,
+    signals: {
+      ...signals,
+      homePaths: plain.count,
+      secrets: secrets.count,
+      redactionKinds: addKinds(secrets.kinds, plain.kinds),
+    },
+  }
 }
 
 /** A diagram's lines with trailing space removed and blank lines at its start and end dropped; indentation stays. */
@@ -433,9 +450,15 @@ export function scrubTextWhy(
     kind === 'code' || kind === 'diagram'
       ? cleanCode(text, kind === 'diagram')
       : cleanProse(text, kind === 'line')
-  const once = clean(input)
+  let once = clean(input)
   if (once === null) return { ok: false, why: 'unsafe' }
-  const again = clean(once.text)
+  let again = clean(once.text)
+  // A marker can end a mention where words went on, so that a slash now touches it and the next pass parts
+  // them with a space. A marker must reject nothing, so such a text is given that one more pass.
+  if (again !== null && again.text !== once.text && once.signals.homePaths > 0) {
+    once = { text: again.text, signals: once.signals }
+    again = clean(once.text)
+  }
   if (again === null) return { ok: false, why: 'unsafe' }
   return again.text === once.text ? { ok: true, value: once } : { ok: false, why: 'unstable' }
 }
@@ -504,7 +527,7 @@ function readDiagram(value: unknown): { text: string | null; signals: TextSignal
   const done = scrubTextWhy(flat, 'diagram')
   if (!done.ok) return dropped()
   const { text, signals } = done.value
-  if (signals.secrets > 0 || signals.homePaths > 0) return dropped(signals)
+  if (signals.secrets > 0 || text === HOME_EVIDENCE_REMOVED) return dropped(signals)
   if (text === '') return { text: null, signals }
   return diagramFits(text) ? { text, signals } : dropped(signals)
 }
@@ -534,6 +557,28 @@ function readLine(
     return reject('bad-line', `${position}: "${field}" is not a line number`)
   }
   return { ok: true, value }
+}
+
+/** How much longer a text gets by taking this computer's facts out, which must not put it over its limit. */
+const grownBy = (value: string | null): number =>
+  value === null
+    ? 0
+    : Math.max(0, withoutLocalFacts(value, thisComputer()).text.length - value.length)
+
+/**
+ * The path of a file outside the diff is only the model's word for it, so unless the commit holds it, this
+ * computer's facts in it are replaced where they stand.
+ */
+function outsideName(
+  path: string,
+  inCommit: ReadonlySet<string> | undefined,
+): { path: string; signals: TextSignals } {
+  if (inCommit?.has(path) === true) return { path, signals: NO_SIGNALS }
+  const done = redactHomePaths(path)
+  return {
+    path: done.text,
+    signals: { ...NO_SIGNALS, homePaths: done.count, redactionKinds: done.kinds },
+  }
 }
 
 /** Where a finding sits, and the path as the diff writes it; null when the diff does not show the file. */
@@ -637,7 +682,8 @@ function readFinding(
       `${position}: more than ${MAX_OUTSIDE_DIFF} findings name a file that is not in the diff`,
     )
   }
-  const where = shown ?? { anchor: 'general' as const, path: elsewhere as string }
+  const named = elsewhere === null ? null : outsideName(elsewhere, inCommit)
+  const where = shown ?? { anchor: 'general' as const, path: named?.path ?? '' }
 
   const scrub = (
     field: string,
@@ -675,13 +721,13 @@ function readFinding(
   // Cleaning can make text longer (a marker for a short secret, a code span round a mention, an
   // escape). The limits hold for what is kept, and the answer is rejected rather than cut: a cut
   // could split an escape or the end of a code span.
-  for (const [field, part] of [
-    ['title', cleanTitle],
-    ['body', cleanBody],
-    ['evidence', cleanEvidence],
-    ['suggestion', cleanSuggestion],
+  for (const [field, part, raw] of [
+    ['title', cleanTitle, title.value],
+    ['body', cleanBody, body.value],
+    ['evidence', cleanEvidence, evidence.value],
+    ['suggestion', cleanSuggestion, suggestion.value],
   ] as const) {
-    if (part !== null && part.text.length > LIMITS[field]) {
+    if (part !== null && part.text.length > LIMITS[field] + grownBy(raw)) {
       return reject(
         'text-too-long',
         `${position}: "${field}" is over ${LIMITS[field]} characters once cleaned`,
@@ -690,7 +736,7 @@ function readFinding(
   }
   const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
     (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-    addSignals(diagram.signals, fix.signals),
+    addSignals(addSignals(diagram.signals, fix.signals), named?.signals ?? NO_SIGNALS),
   )
   return {
     ok: true,

@@ -2659,11 +2659,93 @@ private draft with every finding, exactly as for a clean approval. The would-app
 (`scripts/probes/replay/would-approve.mjs`) counts a REVISE the mode lets through as an approval row (it asks the policy's own
 `approvesWithMinors`), and reads the mode like the product (absent is `balanced`).
 
+### What names this Mac is taken out (`localFacts.ts`, `checkoutPath.ts`, `redact.ts`, `lastLook.ts`)
+
+A review is written by a model that reads a checkout under the temporary folder, and what PRowlet sends is read by other
+people. So the text is cleaned where it is read, and looked at again where it leaves. One law holds: **a fact of this
+computer is replaced where it stands, and nothing else happens.** It rejects no answer, drops no field (bar a fix or a
+diagram it pushes past its limit, below), refuses no write and holds no approval back. The one refusal is a comment on a
+rooted path, which no diff holds; the one rejection left is a folder glued to an `@` and emphasis (`x@**/private/...`).
+
+```text
+ the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
+                                                             │
+ model's answer ─► validateFindings ─► cleaners ─► redactSecrets, then redactHomePaths:
+                                                             │  checkout path ─► repository path (not counted)
+                                                             │  localFacts.ts: by value, then by shape
+                                                             │  redact.ts: home-folder shapes of any computer
+                                                             ▼
+ publisher ─► lastLook (the writer app.ts builds) ─► githubWriter ─► GitHub
+              body, comment bodies, dismissal message: token shapes and local facts once more
+              PRowlet's links to files at a commit: left as they are
+              a comment on a rooted path: write refused
+ webhook, notification, a history line in `log`, doctor --share: lookAt (token shapes and local facts)
+ failure output, also as `status` and `log --failure` read it back, error messages, sweep line:
+              scrubRaw (secrets by name too, and local facts), with terminal colour codes removed first
+```
+
+The finished text is not searched for `name: value` secrets: a title ending in "token" before its link reads like one.
+Every field a model wrote had that rule when it was read.
+
+| Kind (marker suffix) | Taken out | Example |
+| --- | --- | --- |
+| `home-path` | this Mac's home folder, by value; a home path of any computer, by shape | `coverage/Users/riley/x`, `/Users/morgan/x`, `~/x` |
+| `temp-path` | the temporary folder and, on macOS, the folder above it; any other `/var/folders/xx/yyyy` that no letter, digit or folder name stands right before; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
+| `state-path` | the state folder and `CLAUDE_CONFIG_DIR` | `x/Volumes/Work/prowlet/state.db` |
+| `volume-path` | a volume one of those folders lies on | `/Volumes/Work/x` |
+| `claude-folder` | Claude's name for one of those folders; `-Users-<name>-...` of any computer | `-Users-riley-work-shop-api` |
+| `computer-name` | this Mac's name, by the rule below; `<Name>s-MacBook...` of any computer | `Rileys-MacBook-Pro` |
+| `user-name` | the account name in `USER=`, `LOGNAME=`, `uid=N(...)` and before `@` of this computer | `uid=501(riley)` |
+
+**Bounds.** One pair for every rule: a value begins where no letter or digit stands before it, and ends where no letter or
+digit, and no `_` or `-` followed by one, comes next, also when Markdown escapes that sign: `max_upload` and `max\_upload`
+read alike. A folder that begins with its slash has no begin bound, so `-I/Users/riley` and
+`@fs/Users/riley` are found.
+
+**A folder** (two parts or more) is found with its separators as `/`, `\/`, `%2F` or backslashes, in both Unicode forms,
+after Markdown escapes or percent encoding, and is taken to the end of its word. It must be in its own letter case, except where a path begins with it: `/USERS/RILEY` is found and
+`src/users/riley` is left.
+
+**The computer's name**, and the first label of a longer one. It can only be this one's when it is a possessive before a
+Mac's model (`Rileys-MacBook-Pro`, the name macOS gives a new Mac), or has a word that looks like a serial number (10 or
+more letters and digits, mixed: not `server01`). Then it is taken wherever it stands as a word, also as `Riley's MacBook
+Pro`; right after an `@` with nothing before it, it is a mention and stays, except in the form `<Name>s-MacBook-...`,
+which is taken from any text. Any other name (`dev-server`, `atlas`,
+`riley-mbp`) is taken only as `user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server"
+stays. That a name holds the account's is no reason: accounts are called `dev`, `mac` or `max`, and a rule for it changed
+up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is the account `root`.
+
+**Left alone:** the account name alone (`chown riley /app`, `/tmp/riley`, `"user":"riley"`), `/usr/local/bin`, `/tmp/x`,
+`/api/users/42`, `/Volumes/Installer`, `HOSTNAME=redis`, `-Users-tab`. `<temp>/prowlet-workspaces/run-x/tree/src/a.ts`
+becomes `src/a.ts`.
+
+**What else happens to a finding.** `code` and `evidence` naming a home path *by its shape* are dropped whole
+(`REDACTED-home-file-contents`), as they quote a file from outside the checkout; any other fact in them is replaced where
+it stands. A marker can be longer than what it replaced, so the length limits of the title, body, evidence and
+suggestion allow for it; a fix or a diagram that it pushes past its limit is left out. The path of a finding outside the
+diff is kept as it is when the commit holds it, and otherwise has its facts replaced. A marker that leaves a mention
+against a slash gets one more cleaning pass, so that the text settles.
+
+**Errors a person sees.** A write with a comment on a rooted path answers `bad_request` with "a comment in the review was
+on a full path of a computer, so nothing was sent to GitHub". Posting a waiting draft answers "the draft holds what looks
+like a secret; edit it on GitHub and send it there". When the last look takes something out, the service log gets a
+warning and `prowlet log` a `last_look` line with kinds and counts, never a value.
+
+**Bot commands.** Prose and titles escape a command at the start of a line. A drawing holding one gets `| ` before every
+line; evidence and a suggestion, which are not posted, stay as written.
+
+**Time.** Every pattern is bounded or starts at a fixed word, so the time grows with the text's length.
+
+**Limits.** A shape that is not listed and is not this Mac's own passes, as do other encodings (`%252F`, `\u002f`, `%2D`
+in a computer's name), look-alike characters in place of a slash or a letter, a name right after a literal `\n` with no
+space, and a folder with a line break or code marks inside it. A computer name the system gives differently from the one shown (`Mac.lan` for a Mac called after its owner) is
+not found by the other. Posting a waiting draft does not read its line comments.
+
 ### A redacted review
 
 Every text a finding carries is cleaned before it can be posted (`core/redact.ts`): a secret shape becomes
 `REDACTED-<kind>` (`github-token`, `aws-access-key`, `secret`, ...) and a path in a home folder becomes
-`REDACTED-home-path`. That used to hand the review to the owner with no draft. It no longer does: the markers stay in the
+`REDACTED-home-path` (the other local kinds are in the table above). That used to hand the review to the owner with no draft. It no longer does: the markers stay in the
 text, the review goes through every other row unchanged (it posts under `publish = "post"`, writes its private draft
 otherwise, and may approve when every other gate passes), and nothing is lost but the value.
 

@@ -19,7 +19,9 @@ body:
     id: repro
     attributes:
       label: Steps to reproduce
-      description: The commands you ran, in order. The output of `prowlet doctor` helps.
+      description: >-
+        The commands you ran, in order. The output of `prowlet doctor --share` helps. Use `--share`, not plain
+        `doctor`: it leaves out your account, repository names, paths and computer name, and an issue is public.
       placeholder: |
         1. ...
         2. ...

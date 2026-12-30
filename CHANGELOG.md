@@ -10,11 +10,25 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet doctor --share` prints the doctor report with your account, repository names, paths, process ids and your
+  computer's name replaced by fixed words, to paste into an issue. The bug form asks for it.
+- More secrets are recognised and replaced: npm, Google, Stripe live, Slack webhook and GitLab tokens.
+
 ### Changed
 
 - A request for changes of PRowlet's own stays on a pull request that is closed without merging. It ends on a merge, your
   dismissal, a fix, or once the pull request has stayed closed for `keep_review_days`, when PRowlet stops watching and
   tells you and leaves the request for you to dismiss.
+- What names your Mac is replaced by `REDACTED-...` markers in reviews, webhooks, notifications, kept failure output,
+  `prowlet log` and `prowlet status`: your home, temporary and PRowlet folders, home paths, the folder names Claude
+  Code makes from them, your volume, and your account name after `USER=`, `LOGNAME=`, `uid=` or before `@` of your Mac.
+  Your computer's name is replaced wherever it stands when it can only be yours (`Rileys-MacBook-Pro`, or a serial
+  number), and otherwise only where it is plainly a host. Neither name is searched for in an ordinary sentence otherwise.
+  A file of a review's checkout is named as the repository names it. What the last look before a GitHub write takes out
+  is listed in `prowlet log`. Posting a waiting draft is refused when its text holds what looks like a secret. `SECURITY.md` says what this covers and where it stops.
+- A drawing in a review that holds a line a bot could read as a command is shown with `| ` before every line.
 
 ### Security
 
@@ -34,6 +48,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   its review is not described as unposted.
 - Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
   settled and nothing else at that level is there.
+- A window code made before `prowlet window sign-out` is refused.
+- A long run of one character or word in a finding no longer holds the service up for seconds.
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the
   diff, and no longer says an approval waits for the checks when none will follow.
 - One finding that cannot be read no longer throws away everything the trace or the extra reading found: the others are

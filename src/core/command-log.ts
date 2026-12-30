@@ -9,6 +9,7 @@
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings
 
+import { lookAt } from './lastLook.js'
 import { ownPullsOf } from './ownMode.js'
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
@@ -44,7 +45,7 @@ export async function logCommand(context: CommandContext): Promise<number> {
         e.repo === null
           ? ''
           : `${e.number === null ? e.repo : `${e.repo}#${e.number}`}${e.headSha === null ? '' : `  ${shortSha(e.headSha)}`}${own}  `
-      return `${formatLocal(e.at, config.schedule.timeZone)}  ${what}${e.detail}`
+      return `${formatLocal(e.at, config.schedule.timeZone)}  ${what}${lookAt(e.detail).text}`
     })
     context.io.out(`${lines.join('\n')}\n`)
     return EXIT_OK

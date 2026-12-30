@@ -41,7 +41,12 @@ import { codeLines } from './code-lines.js'
 
 const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
 
-const WRITER_FILES = [join('ports', 'githubWriter.ts'), join('core', 'review-writer-types.ts')]
+const WRITER_FILES = [
+  join('ports', 'githubWriter.ts'),
+  join('core', 'review-writer-types.ts'),
+  // the last look wraps the writer and passes each call through
+  join('core', 'lastLook.ts'),
+]
 
 /** Each guarded call and the files that may name it. */
 export const GUARDED: Record<string, ReadonlySet<string>> = {
@@ -303,5 +308,24 @@ describe('only claimAndReview closes a reviewed job', () => {
       }
     }
     assert.deepEqual(callers, [join('core', 'command-turn.ts')])
+  })
+})
+
+describe('no code can get a writer that skips the last look', () => {
+  it('is built in the port that hands writers out and nowhere else, inside `lastLook`', () => {
+    for (const file of sources(SRC)) {
+      const relative = file.slice(SRC.length + 1)
+      if (relative === join('ports', 'githubWriter.ts')) continue
+      const code = codeLines(readFileSync(file, 'utf8'))
+        .filter((line) => !/^\s*import\b|makeWriter\?: typeof githubWriter/.test(line))
+        .join('\n')
+      const uses = code.match(/\bgithubWriter\b/g)?.length ?? 0
+      if (relative !== join('ports', 'app.ts')) {
+        assert.equal(uses, 0, `${relative} builds a writer of its own`)
+        continue
+      }
+      assert.equal(uses, 1)
+      assert.match(code, /lastLook\(\s*\(deps\.makeWriter \?\? githubWriter\)\(/)
+    }
   })
 })

@@ -32,7 +32,7 @@ import type { Finding, TextSignals, ValidatedFindings } from './findings.js'
 import { isRecord } from './jsonShape.js'
 import { stripHidden } from './markup.js'
 import { parseFindings } from './passOutput.js'
-import { redactHomePaths, redactSecrets } from './redact.js'
+import { redactHomeShapes, redactSecrets } from './redact.js'
 import type { ToolCall } from './streamRun.js'
 
 /** The passes of a big review whose answer is kept. */
@@ -161,7 +161,7 @@ type KeptBody = { reads: KeptRead[] } & ({ findings: KeptFinding[] } | { diagnos
 
 /** Whether redaction would change a string: such a pass is not kept, rather than kept altered. */
 const holdsSecret = (text: string): boolean =>
-  redactHomePaths(redactSecrets(stripHidden(text).text).text).text !== text
+  redactHomeShapes(redactSecrets(stripHidden(text).text).text).text !== text
 
 function keptFinding(finding: Finding): KeptFinding {
   const { id, severity, category, path, line, endLine, title, body, signals } = finding

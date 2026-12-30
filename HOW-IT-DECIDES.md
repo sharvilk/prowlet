@@ -295,6 +295,16 @@ and says together the checks that found nothing.
 
 ## Safety
 
+### What names your Mac is taken out before anything is posted or sent
+
+Your home, temporary and PRowlet folders, your volume, secrets, and your account and computer names where a path, an
+address or a shell names them are replaced, and looked for once more before every GitHub write. A computer name
+that can only be yours (`Rileys-MacBook-Pro`, or a serial number) is replaced wherever it stands; a name alone in a
+sentence is otherwise not searched for. A replacement costs the review no finding and no approval.
+
+**Why.** PRowlet runs on your own machine and writes where other people read. A false alarm spoils a review, so a word
+that could be anybody's is left alone.
+
 ### Text in a pull request is data, not an order
 
 **Released in 0.1.0-beta.1.** Titles, descriptions, code and comments are data, and reviews run with read-only tools in a

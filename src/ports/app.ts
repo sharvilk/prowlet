@@ -35,6 +35,10 @@ import { nodeProfile } from './profile.js'
 import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
 import { gateWriter } from '../core/stopGate.js'
+import { LAST_LOOK_REFUSED, lastLook } from '../core/lastLook.js'
+import type { LookedAt } from '../core/lastLook.js'
+import { redactionClause } from '../core/publishStep.js'
+import type { RedactionKinds } from '../core/redact.js'
 import { aliasesOf } from '../core/pathAliases.js'
 import { runClearCheck } from '../core/runner.js'
 import { nodeFileLines } from './fileLines.js'
@@ -129,10 +133,14 @@ export function nodeApp(deps: {
   let submitWriter: SubmitWriter | undefined
   let fullWriter: ReviewWriter | undefined
   const builtWriter = (): ReviewWriter => {
-    fullWriter ??= (deps.makeWriter ?? githubWriter)({
-      tokens: tokens(),
-      ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
-    })
+    // the one place a writer is built, so every write has had its last look
+    fullWriter ??= lastLook(
+      (deps.makeWriter ?? githubWriter)({
+        tokens: tokens(),
+        ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+      }),
+      (target, kinds, refused) => void tellLastLook(target, kinds, refused),
+    )
     return fullWriter
   }
   let tokenSource: TokenSource | undefined
@@ -142,6 +150,30 @@ export function nodeApp(deps: {
     now: () => deps.clock.now(),
     servicePid: deps.selfPid,
   })
+
+  /** Tells the owner what the last look found: a warning, and a history line with kinds and counts only. */
+  const tellLastLook = async (
+    target: LookedAt,
+    kinds: RedactionKinds,
+    refused: boolean,
+  ): Promise<void> => {
+    const count = Object.values(kinds).reduce((sum, n) => sum + n, 0)
+    const detail = refused
+      ? `the last look before GitHub refused a write: ${LAST_LOOK_REFUSED}`
+      : `the last look before GitHub: ${redactionClause(count, kinds)}`
+    deps.warn?.(`prowlet: ${target.repo}#${target.number}: ${detail}\n`)
+    try {
+      const store = await openWatchStore(paths.state)
+      try {
+        const { repo, number } = target
+        store.addEvent({ kind: 'last_look', repo, number, headSha: null, detail }, deps.clock.now())
+      } finally {
+        store.close()
+      }
+    } catch {
+      // the warning above already said it, and a history that cannot be opened must not stop a write
+    }
+  }
 
   const tokens = (): TokenSource => {
     tokenSource ??= ghTokenSource({

@@ -8,6 +8,7 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
+import { hasCommandLine } from '../../src/core/markup.js'
 import { MAX_SINCE_LISTED, SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   DraftInput,
@@ -1644,5 +1645,22 @@ describe('[publishing] footer_style', () => {
       assert.equal((await publish(input)).kind, 'bad_input', JSON.stringify(over))
       assert.equal(rec.creates.length, 0)
     }
+  })
+})
+
+describe('publisher: no line it posts starts a bot command', () => {
+  it('keeps a diagram holding one behind a visible prefix in every comment and the body', async () => {
+    const commands = 'box\n/approve\n  /lgtm\n!merge'
+    const inline = clean(finding('b1', { diagram: commands }))
+    const general = clean(
+      finding('b2', { anchor: 'general', line: null, endLine: null, diagram: commands }),
+    )
+    const { input, rec } = build({
+      findings: { blocking: [inline, general], questions: [], dropped: [], nits: [] },
+    })
+    await publish(input)
+    const sent = rec.creates.flatMap((c) => [c.body, ...c.comments.map((x) => x.body)])
+    assert.ok(sent.some((text) => text.includes('| /approve')))
+    for (const text of sent) assert.equal(hasCommandLine(text), false, text)
   })
 })

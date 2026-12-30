@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { lookAt } from '../../src/core/lastLook.js'
 import type { CleanedFinding } from '../../src/core/publisher.js'
 import { reviewTextInput } from '../../src/core/reviewTextInput.js'
 import type { TextSource } from '../../src/core/reviewTextInput.js'
@@ -31,7 +32,18 @@ const CHECKS: Readonly<Record<string, string>> = {
   scrutiny: 'risky files',
 }
 const LENSES = [...Object.keys(CHECKS), 'top-up', 'deep-trace']
-const PATHS = ['src/a.ts', 'src/b/a.ts', 'docs/x.md', 'db/1.sql', 'README.md', 'src/c_d.ts']
+const PATHS = [
+  'src/a.ts',
+  'src/b/a.ts',
+  'docs/x.md',
+  'db/1.sql',
+  'README.md',
+  'src/c_d.ts',
+  'src/auth.ts',
+  'src/token.ts',
+]
+// titles end in words the rules for `name: value` know
+const ENDINGS = ['', ' auth', ' token', ' password', ' secret', ' credentials', ' author']
 
 type Facts = { source: TextSource; posted: boolean }
 
@@ -44,7 +56,7 @@ function facts(): Facts {
       id,
       source: { pass: 'reviewer', lens: pick(LENSES) },
       signals: {} as CleanedFinding['signals'],
-      title: `Title ${id}q`,
+      title: `Title ${id}q${ENDINGS[n % ENDINGS.length]}`,
       body: `Body of ${id}.`,
       path: chance(0.05) ? 'gone/old.ts' : pick(PATHS),
       line,
@@ -818,6 +830,9 @@ describe('every sentence of a review is true of its facts', () => {
       const one = facts()
       const t = truth(one)
       const { blocks, body } = written(one)
+      if (lookAt(body, 'octo/hello-world').text !== body) {
+        fail('the last look changes the review', `case ${i}`)
+      }
       for (const { text, table } of said(blocks)) {
         if (table === ANSWERED) answered++
         const row = table.find(([pattern]) => pattern.test(text))

@@ -2,6 +2,8 @@
 // gives the same text. Pull request titles and repository names are written by strangers, so every
 // piece of text is cleaned and capped here, before any channel sees it.
 
+import { lookAt } from './lastLook.js'
+import { stripHidden } from './markup.js'
 import type { Severity } from './findings.js'
 
 export type NotifyKind =
@@ -179,6 +181,14 @@ export function quoteTitle(title: string): string {
   return inner === '' ? '' : `\u201c${inner}\u201d`
 }
 
+/** The event with no secret and nothing of this computer in the words that leave PRowlet with it. */
+export function withoutLocal(event: NotifyEvent): NotifyEvent {
+  // hidden characters go first: a path with one inside is that path again once they are gone
+  const clean = <T>(text: T): T | string =>
+    typeof text === 'string' ? lookAt(stripHidden(text).text).text : text
+  return { ...event, title: clean(event.title), summary: clean(event.summary) }
+}
+
 /** A pull request address worth showing: https, no embedded login. Anything else is dropped. */
 export function safePullRequestUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2000) return undefined
@@ -318,9 +328,10 @@ export function headlineTellsAll(held: string, summary: string | undefined): boo
 
 /** The three lines a desktop notification shows. */
 export function notificationText(
-  event: NotifyEvent,
+  raw: NotifyEvent,
   style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
 ): NotificationText {
+  const event = withoutLocal(raw)
   const repo = cleanLine(event.repo, LIMITS.repo)
   const number = Number.isInteger(event.number) && event.number >= 0 ? `#${event.number}` : ''
   const held = heldHeadline(style, {
