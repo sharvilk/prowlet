@@ -268,7 +268,9 @@ h1.lh {
   color: var(--text-2);
   font-size: 12px;
 }
-.lgroup-bar .grp-n + .lquiet,
+.lgroup-bar .grp-n + .lquiet {
+  margin-left: auto;
+}
 .ltable .lrow > td {
   height: 43px;
   border-bottom: 1px solid var(--line-row);
@@ -615,7 +617,7 @@ h1.lh {
   display: grid;
   flex: 1 1 0;
   min-height: 0;
-  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(190px, 36%) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 .split > .gcol {
@@ -628,7 +630,7 @@ h1.lh {
   box-shadow: none;
 }
 /* a narrow card has the preview under the rows, and scrolls them as one */
-@container (max-width: 640px) {
+@container (max-width: 470px) {
   .split {
     display: flex;
     flex-direction: column;

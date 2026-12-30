@@ -774,7 +774,7 @@ describe('the lists of the last 24 hours', () => {
     )
     assert.match(words(approved), /Why not approved3 pull requestsA check failed3api #3and 2 more/)
     assert.equal(
-      flat(approved).find((n) => n.attrs['data-key'] === 'held-acme/api#3')?.attrs['href'],
+      flat(approved).find((n) => n.attrs['data-key'] === 'held-0-acme/api#3')?.attrs['href'],
       '#/pull/acme/api/3',
     )
     const other = lists.finishedView(
@@ -1427,17 +1427,21 @@ describe('what happened since, on Changes asked and Approved', () => {
     assert.equal(byClass(view, 'c-now').length, 0)
   })
 
-  it('shows the Approved figures from the document: still open, merged, taken back and not approved', () => {
-    const doc = finDoc([fin(1, { kind: 'approved', since: since('merged') })], {
+  it('counts what became of each approval: one with new commits or not read again is still open', () => {
+    const words = ['merged', 'no change', 'new commits since', 'approval withdrawn', 'closed']
+    const rows = [
+      ...words.map((word, i) => fin(i + 1, { kind: 'approved', since: since(word) })),
+      fin(6, { kind: 'approved', since: null }),
+    ]
+    const doc = finDoc(rows, {
       name: 'approved',
-      tiles: { standing: 5, merged: 3, withdrawn: 1, standingAsOf: ago(2 * 60 * MIN) },
       held: { count: 7, cut: false, reasonCount: 0, reasons: [] },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     assert.deepEqual(byClass(view, 'strip-cell').map(textOf), [
-      'Still open5approved, not merged yet',
-      'Merged3since the approval',
-      'Taken back1PRowlet withdrew its approval',
+      'Still open3not seen merged or closed',
+      'Merged1since the approval',
+      'Taken back1by PRowlet',
       'Not approved7got comments instead',
     ])
     assert.deepEqual(render.unkeyedFocusables(view), [])
@@ -1456,10 +1460,7 @@ describe('what happened since, on Changes asked and Approved', () => {
       'Approved since',
       'To fix first',
     ])
-    const doc = finDoc([], {
-      name: 'approved',
-      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
-    })
+    const doc = finDoc([], { name: 'approved' })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     assert.equal(
       textOf(byClass(view, 'strip-cell')[3] ?? null),
@@ -1558,9 +1559,9 @@ describe('the figures over a list', () => {
   it('counts what waits on Needs you, and dashes the longest wait when nothing does', () => {
     assert.deepEqual(cells(lists.needsYouView(needsDoc(), NOW)), [
       'Needs you4waiting now',
-      'Drafts ready3written, for you to post or drop',
-      'Your call1left to you, nothing posted',
-      'Waiting longest4 hsince PRowlet left it to you',
+      'Drafts ready3for you to post or drop',
+      'Your call1nothing was posted',
+      'Waiting longest4 hsince it was left to you',
     ])
     const none = needsDoc({ total: 0, drafts: 0, yourCall: 0, groups: [], repos: [], rows: [] })
     assert.deepEqual(
@@ -1579,15 +1580,60 @@ describe('the figures over a list', () => {
       'In this group3waiting on you now',
       'Repositories2with at least one',
       'Authors1who asked for your review',
-      'Waiting longest3 hsince PRowlet left it to you',
+      'Waiting longest3 hsince it was left to you',
     ])
     const none = lists.groupPageView(pageDoc({ total: 0, rows: [], repos: [] }), NOW)
     assert.deepEqual(cells(none), [
       'In this group0waiting on you now',
       'Repositories0with at least one',
       'Authors0who asked for your review',
-      'Waiting longest–since PRowlet left it to you',
+      'Waiting longest–since it was left to you',
     ])
+  })
+
+  it("narrows a group's figures to the chosen repository, and marks an author count the page cut", () => {
+    const doc = pageDoc({
+      total: 80,
+      repos: [
+        { repo: 'acme/api', count: 60 },
+        { repo: 'acme/web', count: 20 },
+      ],
+    })
+    const all = cells(lists.groupPageView(doc, NOW))
+    assert.deepEqual(all.slice(0, 3), [
+      'In this group80waiting on you now',
+      'Repositories2with at least one',
+      'Authors1+who asked for your review',
+    ])
+    const chosen = lists.chooseChip(lists.newListsUi(null), 'repo:acme/web', doc)
+    assert.deepEqual(cells(lists.groupPageView(doc, NOW, chosen)).slice(0, 2), [
+      'In this group20waiting on you now',
+      'Repositories1with at least one',
+    ])
+  })
+
+  it('marks what it counts over a cut list with a plus', () => {
+    const rows = [fin(1, { since: at('merged') }), fin(2, { since: null })]
+    for (const list of ['comments', 'approved'])
+      assert.deepEqual(
+        byClass(finished(list, rows, { total: 400, truncated: true }), 'strip-value')
+          .slice(0, 2)
+          .map(textOf),
+        ['1+', '1+'],
+        list,
+      )
+  })
+
+  it("keeps the place of a group's rows and preview over a redraw, and names each reason's links apart", () => {
+    const split = byClass(lists.groupPageView(pageDoc(), NOW), 'split')[0]
+    assert.equal(split?.attrs['data-scroll'], 'split')
+    const reason = (sentence: string) => ({ sentence, count: 1, pulls: ['acme/api#3'] })
+    const held = { count: 1, cut: false, reasonCount: 2, reasons: [reason('One'), reason('Two')] }
+    const keys = byClass(finished('approved', [], { held }), 'held-pull').map(
+      (n) => n.attrs['data-key'],
+    )
+    assert.equal(keys.length, 2)
+    assert.equal(new Set(keys).size, 2)
   })
 
   it('counts each commented pull request once, by its newest review', () => {
@@ -1604,8 +1650,8 @@ describe('the figures over a list', () => {
     assert.deepEqual(cells(finished('comments', rows)), [
       'Still open2not seen merged or closed',
       'Merged1since the comments',
-      'Approved since1after the author fixed it',
-      'To fix first1open with a blocker or a major',
+      'Approved since1after a fix',
+      'To fix first1with a blocker or a major',
     ])
     assert.deepEqual(byClass(finished('comments', []), 'strip-value').map(textOf), [
       '0',
@@ -1617,8 +1663,11 @@ describe('the figures over a list', () => {
 
   it('counts the requests for changes once per pull request, its findings too', () => {
     const stands = { stands: true, label: 'Request stands', detail: 'x', head: 'a', at: ago(MIN) }
-    const back = { ...stands, stands: false }
+    const back = { ...stands, stands: false, label: 'Request taken back' }
+    // not confirmed or not found on GitHub: neither stands nor was it taken back
+    const lost = { ...stands, stands: false, label: 'Request not found' }
     const rows = [
+      fin(4, { request: lost, counts: { minor: 1 } }),
       fin(1, { request: stands, counts: { blocker: 1 } }),
       fin(2, { request: back, counts: { major: 2 }, since: at('merged') }),
       older(3, 1, { request: stands, counts: { blocker: 1, major: 4 } }),
@@ -1626,7 +1675,7 @@ describe('the figures over a list', () => {
     assert.deepEqual(cells(finished('requested', rows)), [
       'Still asked1the request stands',
       'Merged1since the request',
-      'Taken back1fixed, or no longer needed',
+      'Taken back1by PRowlet',
       'Serious findings3blockers and majors',
     ])
     assert.deepEqual(byClass(finished('requested', []), 'strip-value').map(textOf), [
@@ -1638,9 +1687,7 @@ describe('the figures over a list', () => {
   })
 
   it('has Approved figures of zero when nothing was approved', () => {
-    const view = finished('approved', [], {
-      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
-    })
+    const view = finished('approved', [])
     assert.deepEqual(byClass(view, 'strip-value').map(textOf), ['0', '0', '0', '0'])
   })
 
@@ -1649,7 +1696,7 @@ describe('the figures over a list', () => {
       const rows = [fin(1, { costUsd: 1 }), older(2, 1, { costUsd: 0.5 })]
       assert.deepEqual(cells(finished(list, rows)), [
         'Reviews2in the last 24 hours',
-        'Pull requests1one reviewed twice counts once',
+        'Pull requests1each counted once',
         'Repositories1with at least one',
         'Used$1.50at API prices, not a bill',
       ])

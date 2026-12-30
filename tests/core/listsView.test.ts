@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { heldFrom, heldReasons } from '../../src/core/listsView.js'
-import { REASON_PREFIX } from '../../src/core/notifications.js'
+import { REASON_PREFIX, clipSummary } from '../../src/core/notifications.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 
 const row = (over: Partial<StoredNotification> = {}): StoredNotification =>
@@ -41,6 +41,14 @@ describe('the reasons of a Comment', () => {
       'It changes config.toml',
       'A check is failing',
     ])
+  })
+
+  it('leaves out what the clipper wrote at the end of a sentence that was too long', () => {
+    const long = Array.from({ length: 9 }, (_, i) => `reason ${i} ${'x'.repeat(40)}`)
+    const summary = clipSummary(`${REASON_PREFIX}${long.join('; ')}.`)
+    assert.match(summary, /; and more\.$/)
+    const reasons = heldReasons(row({ summary }))
+    assert.ok(reasons.length > 2 && reasons.every((r) => r.startsWith('Reason ')), String(reasons))
   })
 
   it('has none for a row that is no Comment, has no sentence or says no reason', () => {

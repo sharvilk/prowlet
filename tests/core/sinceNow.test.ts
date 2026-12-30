@@ -1,10 +1,10 @@
 // "Now" on the Changes asked and Approved lists: each word from the stored state it comes from, the order the rules
-// are tried in, and the tiles counted from the words.
+// are tried in.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { sinceOf, tilesOf } from '../../src/core/sinceNow.js'
+import { sinceOf } from '../../src/core/sinceNow.js'
 import type { SinceRow, SinceWord } from '../../src/core/sinceNow.js'
 import type { PullSince, PullSinceJob } from '../../src/core/watch-ports.js'
 
@@ -65,22 +65,14 @@ describe('what happened since PRowlet spoke', () => {
     )
   })
 
-  it('says nothing for a pull request whose only row came from a failed read, and never counts it as standing', () => {
+  it('says nothing for a pull request whose only row came from a failed read', () => {
     const failedOnly = facts({ head: '', state: null, stateAt: null }, job({ outcome: 'approved' }))
     assert.equal(sinceOf(approved, failedOnly), null)
-    assert.equal(
-      tilesOf([{ repo: 'acme/api', number: 1, since: sinceOf(approved, failedOnly) }]).standing,
-      0,
-    )
   })
 
   it('never says "no change" for a row from before the state was kept, whatever the head', () => {
     const old = facts({ state: null, stateAt: null }, job({ outcome: 'approved' }))
     assert.equal(sinceOf(approved, old), null)
-    assert.equal(
-      tilesOf([{ repo: 'acme/api', number: 1, since: sinceOf(approved, old) }]).standing,
-      0,
-    )
   })
 
   it('still shows what the jobs alone prove when no state is stored, with no read time', () => {
@@ -248,72 +240,5 @@ describe('what happened since PRowlet spoke', () => {
     const follow = job({ id: 2, headSha: B, rereview: true, state: 'queued' })
     const stale = facts({ stateAt: SPOKE - 1, state: 'closed' }, job({ outcome: 'posted' }), follow)
     assert.deepEqual(sinceOf(posted, stale), { word: 'follow-up queued', asOf: null })
-  })
-
-  it('takes the oldest read behind the standing count, and none when no standing row has one', () => {
-    let n = 0
-    const at = (word: SinceWord, asOf: string | null) => ({
-      repo: 'acme/api',
-      number: ++n,
-      since: { word, asOf },
-    })
-    assert.equal(
-      tilesOf([
-        at('no change', '2026-12-01T10:00:00.000Z'),
-        at('no change', '2026-11-30T09:00:00.000Z'),
-        at('approved after the fix', null),
-        at('merged', '2026-11-01T00:00:00.000Z'),
-      ]).standingAsOf,
-      '2026-11-30T09:00:00.000Z',
-    )
-    assert.equal(tilesOf([at('approved after the fix', null)]).standingAsOf, null)
-  })
-
-  it('counts a pull request once, by its newest row: an approval and an approved follow-up are one standing', () => {
-    const asOf = '2026-12-01T10:00:00.000Z'
-    const row = (repo: string, number: number, word: SinceWord) => ({
-      repo,
-      number,
-      since: { word, asOf },
-    })
-    assert.deepEqual(
-      tilesOf([
-        row('acme/api', 7, 'approved after the fix'),
-        row('Acme/Api', 7, 'approved after the fix'),
-        row('acme/api', 8, 'merged'),
-        row('acme/api', 8, 'merged'),
-        row('acme/web', 7, 'approval withdrawn'),
-      ]),
-      { standing: 1, merged: 1, withdrawn: 1, standingAsOf: asOf },
-    )
-  })
-
-  it('counts the Approved tiles from the words, and leaves unread rows out', () => {
-    let n = 0
-    const since = (
-      w: SinceWord | null,
-    ): {
-      repo: string
-      number: number
-      since: { word: SinceWord; asOf: string | null } | null
-    } => ({
-      repo: 'acme/api',
-      number: ++n,
-      since: w === null ? null : { word: w, asOf: '2026-12-01T10:00:00.000Z' },
-    })
-    assert.deepEqual(
-      tilesOf([
-        since('no change'),
-        since('approved after the fix'),
-        since('merged'),
-        since('merged'),
-        since('approval withdrawn'),
-        since('closed'),
-        since('new commits since'),
-        since('follow-up queued'),
-        since(null),
-      ]),
-      { standing: 2, merged: 2, withdrawn: 1, standingAsOf: '2026-12-01T10:00:00.000Z' },
-    )
   })
 })

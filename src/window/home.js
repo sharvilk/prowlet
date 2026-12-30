@@ -173,13 +173,15 @@ export function kpiStrip(inbox, now) {
     {
       label: 'In line',
       value: number(k.queue.queued),
-      note:
-        oldest !== null
-          ? `longest waits ${compactDuration(now - Date.parse(oldest))}`
-          : k.queue.backlog > 0
-            ? `${number(k.queue.backlog)} in the backlog`
-            : 'nothing waits',
-      ...(k.queue.backlog > 0 ? { href: LIST_HREF.backlog, key: 'kpi-backlog' } : {}),
+      ...(oldest !== null
+        ? { note: `longest waits ${compactDuration(now - Date.parse(oldest))}` }
+        : k.queue.backlog > 0
+          ? {
+              note: `${number(k.queue.backlog)} in the backlog`,
+              href: LIST_HREF.backlog,
+              key: 'kpi-backlog',
+            }
+          : { note: 'nothing waits' }),
     },
     {
       label: 'Reviewed, last hour',

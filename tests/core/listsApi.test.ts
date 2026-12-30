@@ -134,7 +134,6 @@ type Finished = {
     withComments: boolean
     since?: { word: string; asOf: string } | null
   }[]
-  tiles?: { standing: number; merged: number; withdrawn: number; standingAsOf: string | null }
   held?: {
     count: number
     cut: boolean
@@ -787,7 +786,7 @@ describe('what happened since, on Changes asked and Approved', () => {
     )
   }
 
-  it('says each Approved row’s word from what the pass stored, and counts the tiles from them', async () => {
+  it('says each Approved row’s word from what the pass stored', async () => {
     const merged = note({ kind: 'approved', counts: null })
     const same = note({ kind: 'approved', counts: null })
     const moved = note({ kind: 'approved', counts: null })
@@ -802,12 +801,6 @@ describe('what happened since, on Changes asked and Approved', () => {
       [moved]: 'new commits since',
       [unread]: null,
     })
-    assert.deepEqual(doc.tiles, {
-      standing: 1,
-      merged: 1,
-      withdrawn: 0,
-      standingAsOf: new Date(T0 - MIN).toISOString(),
-    })
     assert.equal(
       doc.rows.find((r) => r.number === merged)?.since?.asOf,
       new Date(T0 - MIN).toISOString(),
@@ -819,7 +812,6 @@ describe('what happened since, on Changes asked and Approved', () => {
     store.noteHeadSeen('acme/api', reopened, HEAD, T0 - HOUR, 'closed')
     const doc = await getJson<Finished>('/api/lists/approved')
     assert.deepEqual(wordsOf(doc), { [reopened]: null })
-    assert.deepEqual(doc.tiles, { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null })
   })
 
   it('says each Changes asked row’s word, with a follow-up queued for a newer head', async () => {
@@ -836,17 +828,15 @@ describe('what happened since, on Changes asked and Approved', () => {
       [queued]: 'follow-up queued',
       [quiet]: 'no change',
     })
-    assert.equal(doc.tiles, undefined)
   })
 
-  it('leaves the word and the tiles out of the lists they are not for', async () => {
+  it('leaves the word out of the lists it is not for', async () => {
     note({ kind: 'no_findings', counts: null })
     note({ kind: 'failed', counts: null, summary: 'the review did not finish' })
     for (const name of ['no-findings', 'failed']) {
       const doc = await getJson<Finished>(`/api/lists/${name}`)
       assert.equal(doc.rows.length, 1)
       assert.equal('since' in (doc.rows[0] ?? {}), false)
-      assert.equal(doc.tiles, undefined)
     }
   })
 })

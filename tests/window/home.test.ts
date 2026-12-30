@@ -238,6 +238,10 @@ describe('the five numbers', () => {
   it('gives the queue with its oldest waiting age, the backlog apart, and says nothing waits when nothing does', () => {
     const queue = cells(inbox())[1]?.text ?? ''
     assert.match(queue, /In line.*4.*longest waits 50 m/)
+    // the figure is about the line, so it does not lead to the backlog
+    assert.ok(
+      !flat([render.kpiStrip(inbox(), NOW)]).some((n) => n.attrs['data-key'] === 'kpi-backlog'),
+    )
     const backlog = inbox(
       {},
       { kpis: { ...baseHome().kpis, queue: { queued: 0, backlog: 12, oldestQueuedAt: null } } },

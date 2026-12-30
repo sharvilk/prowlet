@@ -24,6 +24,8 @@ export const memoryHref = (repo) => `#/memory/${repo}`
 
 const WHAT_A_NOTE_DOES =
   'Every review of the repository is told its notes. A note can set a finding aside, but never one about security.'
+const WHAT_A_NOTE_CANNOT =
+  'That holds for a security finding, for a sensitive file, and for any file where the same review found a security problem.'
 /** What the page says about changing notes: here on a repository's page, or in a terminal. */
 const howTo = (onRepoPage) => [
   onRepoPage
@@ -46,6 +48,7 @@ const aboutNotes = (onRepoPage) =>
   card(
     { id: 'mem-about-h', title: 'What a note does' },
     h('p', { class: 'card-line strong' }, WHAT_A_NOTE_DOES),
+    h('p', { class: 'card-line' }, WHAT_A_NOTE_CANNOT),
     h('p', { class: 'card-line' }, ...howTo(onRepoPage)),
   )
 

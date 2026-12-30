@@ -523,7 +523,7 @@ count reviews finished in the last 24 hours (a pull request reviewed twice count
 | Reviews per day: N of M | reviews started (claimed), the number the cap limits, so a review in progress is in it | the owner's day | Usage's Limits, Home's Started today |
 | Left to you | reviews that ended leaving a draft or the call | the owner's day | Home's card |
 | Activity chips | rows among the newest 200 | the newest 200 rows | Activity |
-| Still open, To fix first (over Commented) | pull requests of the rows listed, each once by its newest review: not merged, closed or approved since as far as PRowlet has seen, and of those, the ones with a blocker or a major | the list's rows | Commented |
+| Still open (over Approved and Commented), To fix first | pull requests of the rows listed, each once by its newest review, that PRowlet has not seen merged, closed, taken back or (on Commented) approved since; and of those, the ones with a blocker or a major | the list's rows (a plus when the list was cut) | Approved, Commented |
 | Why not approved, Not approved | pull requests whose newest Comment of the day says why it was not an approval and that were not approved since | the newest 200 Comment reviews of the last 24 hours | Approved |
 | repository row "a · b" | items waiting there now, reviews finished there in the last 24 hours | now, 24 hours | sidebar |
 
@@ -632,7 +632,7 @@ The figures over each screen (`strip`):
 | A group's page | In this group, Repositories, Authors, Waiting longest |
 | Backlog | In the backlog, Repositories, Authors, Here longest |
 | Commented | Still open, Merged, Approved since, To fix first (open with a blocker or a major) |
-| Approved | Still open (approved, not merged), Merged, Taken back, Not approved |
+| Approved | Still open (not seen merged or closed), Merged, Taken back, Not approved |
 | Changes asked | Still asked, Merged, Taken back, Serious findings (blockers and majors) |
 | No findings, Failed | Reviews, Pull requests, Repositories, Used (a plus, with why in its tooltip, when it is at least that much; a dash when no cost was reported) |
 
@@ -648,7 +648,8 @@ when the list was cut.
 
 The rows scroll inside their card, under column headings that stay in sight; each scroller is named by `data-scroll`, and
 `app.js` puts its place back after a redraw and finds it for Back. A card under 640 px stacks each row and its cells name
-themselves. Under 900 px the side column goes under the list and the page's own area scrolls them both.
+themselves; the card of a group's page keeps the preview beside the rows down to 470 px and has it under them below that,
+in one scroller of its own (`data-scroll="split"`). Under 900 px the side column goes under the list and the page's own area scrolls them both.
 
 | Screen | Shows | From | Keys | Empty |
 | --- | --- | --- | --- | --- |
@@ -694,7 +695,7 @@ themselves. Under 900 px the side column goes under the list and the page's own 
 
   The rules are in `src/core/sinceNow.ts`; the document carries `since: { word, asOf }` on each row, in the service's own
   words ("approved after the fix", "approval withdrawn", "follow-up reviewed", "follow-up queued", "new commits since",
-  "no change"), which the window shows in the shorter ones above, and `tiles` on Approved. `asOf` is null for a word that
+  "no change"), which the window shows in the shorter ones above. `asOf` is null for a word that
   rests on the jobs alone.
 - **Left out on purpose.** There is no bulk selection and no "Post all". "Most common
   findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index

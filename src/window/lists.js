@@ -448,6 +448,9 @@ function byRepository(rows, total) {
 const distinct = (rows, of) =>
   new Set(rows.map(of).filter((v) => v !== null && v !== undefined)).size
 
+/** A figure counted over the listed rows: a plus when there are more than the list holds. */
+const atLeast = (count, cut) => `${number(count)}${cut ? '+' : ''}`
+
 /** How long the one waiting longest has waited; a dash when nothing waits. */
 const longestWait = (rows, now) =>
   rows.length === 0 ? '–' : rowAge(Math.max(...rows.map((r) => now - Date.parse(r.at))))
@@ -655,13 +658,13 @@ const needsStrip = (counts, rows, now) =>
       {
         label: 'Drafts ready',
         value: String(counts.draft),
-        note: 'written, for you to post or drop',
+        note: 'for you to post or drop',
       },
-      { label: 'Your call', value: String(counts.call), note: 'left to you, nothing posted' },
+      { label: 'Your call', value: String(counts.call), note: 'nothing was posted' },
       {
         label: 'Waiting longest',
         value: longestWait(rows, now),
-        note: 'since PRowlet left it to you',
+        note: 'since it was left to you',
       },
     ],
     'What waits on you',
@@ -878,23 +881,28 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const rows = visibleRows(doc, ui)
   const on = selectedRow(rows, ui.selected)
   const title = heading(name, null, { href: LIST_HREF.needs, words: 'Needs you' })
+  const chosen = ui.repo === null ? undefined : doc.repos.find((r) => r.repo === ui.repo)
+  const waiting = ui.repo === null ? doc.total : (chosen?.count ?? rows.length)
   const figures = strip(
     [
-      { label: 'In this group', value: number(doc.total), note: 'waiting on you now' },
+      { label: 'In this group', value: number(waiting), note: 'waiting on you now' },
       {
         label: 'Repositories',
-        value: number(distinct(rows, (r) => r.repo)),
+        value: number(ui.repo === null ? doc.repos.length : 1),
         note: 'with at least one',
       },
       {
         label: 'Authors',
-        value: number(distinct(rows, (r) => r.author)),
+        value: atLeast(
+          distinct(rows, (r) => r.author),
+          rows.length < waiting,
+        ),
         note: 'who asked for your review',
       },
       {
         label: 'Waiting longest',
         value: longestWait(rows, now),
-        note: 'since PRowlet left it to you',
+        note: 'since it was left to you',
       },
     ],
     name,
@@ -947,7 +955,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
             repoChips(doc, ui),
           ),
         ),
-        h('div', { class: 'split' }, list, previewPanel(on, now)),
+        h('div', { class: 'split', 'data-scroll': 'split' }, list, previewPanel(on, now)),
       ),
       twoKinds(),
     ),
@@ -1106,14 +1114,14 @@ function finishedColumns(rows, now, ui) {
 }
 
 /** A pull request in a side card: the name of its repository and its number, to its page. */
-function shortPull(ref) {
+function shortPull(ref, reason) {
   const [repo, num] = ref.split('#')
   return h(
     'a',
     {
       class: 'held-pull',
       href: pullHref(repo, Number(num)),
-      'data-key': `held-${ref}`,
+      'data-key': `held-${reason}-${ref}`,
       title: ref,
     },
     `${repo.split('/')[1]} #${num}`,
@@ -1137,7 +1145,7 @@ function heldPanel(held) {
     h(
       'ul',
       { class: 'held-rows' },
-      held.reasons.map((r) =>
+      held.reasons.map((r, at) =>
         h(
           'li',
           { class: 'held-row' },
@@ -1149,7 +1157,7 @@ function heldPanel(held) {
             : h(
                 'span',
                 { class: 'held-pulls quiet' },
-                r.pulls.map(shortPull),
+                r.pulls.map((ref) => shortPull(ref, at)),
                 r.count > r.pulls.length ? `and ${number(r.count - r.pulls.length)} more` : null,
               ),
         ),
@@ -1180,74 +1188,83 @@ function newestOfEach(rows) {
   })
 }
 
-/** Pull requests that are over, or that PRowlet has approved since: not open for the author any more. */
-const SETTLED = new Set(['merged', 'closed', 'approved after the fix'])
+/** What ends a pull request's place among the open ones, on the lists of what PRowlet did. */
+const OVER = new Set(['merged', 'closed'])
 const mustFix = (counts) => (counts?.blocker ?? 0) + (counts?.major ?? 0)
+/** The ledger's words for a request that was taken back; one not confirmed or not found is not that. */
+const TAKEN_BACK = 'Request taken back'
 
-/** The four figures over each list of what ended. The first is what is still going on, then what is over. */
+/**
+ * The four figures over each list of what ended: first what is still going on, then what is over. They count the listed
+ * pull requests, each once by its newest row. One PRowlet has not looked at again is open as far as anything says.
+ */
 const FINISHED_FIGURES = {
-  approved: (doc) => [
-    {
-      label: 'Still open',
-      value: number(doc.tiles?.standing ?? 0),
-      note: 'approved, not merged yet',
-      good: (doc.tiles?.standing ?? 0) > 0,
-    },
-    { label: 'Merged', value: number(doc.tiles?.merged ?? 0), note: 'since the approval' },
-    {
-      label: 'Taken back',
-      value: number(doc.tiles?.withdrawn ?? 0),
-      note: 'PRowlet withdrew its approval',
-    },
-    {
-      label: 'Not approved',
-      value: number(doc.held?.count ?? 0),
-      note: 'got comments instead',
-    },
-  ],
-  comments: (doc) => {
-    const each = newestOfEach(doc.rows)
+  approved: (doc, each, figure) => {
     const is = (word) => each.filter((r) => r.since?.word === word).length
-    // one PRowlet has not looked at again is open as far as anything says: it was when it was reviewed
-    const open = each.filter((r) => !SETTLED.has(r.since?.word))
+    const back = is('approval withdrawn')
+    const open = each.filter((r) => !OVER.has(r.since?.word)).length - back
+    return [
+      {
+        label: 'Still open',
+        value: figure(open),
+        note: 'not seen merged or closed',
+        good: open > 0,
+      },
+      { label: 'Merged', value: figure(is('merged')), note: 'since the approval' },
+      { label: 'Taken back', value: figure(back), note: 'by PRowlet' },
+      {
+        label: 'Not approved',
+        value: atLeast(doc.held?.count ?? 0, doc.held?.cut === true),
+        note: 'got comments instead',
+      },
+    ]
+  },
+  comments: (doc, each, figure) => {
+    const is = (word) => each.filter((r) => r.since?.word === word).length
+    const approved = is('approved after the fix')
+    const open = each.filter(
+      (r) => !OVER.has(r.since?.word) && r.since?.word !== 'approved after the fix',
+    )
     const fix = open.filter((r) => mustFix(r.counts) > 0).length
     return [
-      { label: 'Still open', value: number(open.length), note: 'not seen merged or closed' },
-      { label: 'Merged', value: number(is('merged')), note: 'since the comments' },
+      { label: 'Still open', value: figure(open.length), note: 'not seen merged or closed' },
+      { label: 'Merged', value: figure(is('merged')), note: 'since the comments' },
       {
         label: 'Approved since',
-        value: number(is('approved after the fix')),
-        note: 'after the author fixed it',
-        good: is('approved after the fix') > 0,
+        value: figure(approved),
+        note: 'after a fix',
+        good: approved > 0,
       },
       {
         label: 'To fix first',
-        value: number(fix),
-        note: 'open with a blocker or a major',
+        value: figure(fix),
+        note: 'with a blocker or a major',
         waits: fix > 0,
       },
     ]
   },
-  requested: (doc) => {
-    const each = newestOfEach(doc.rows)
+  requested: (doc, each, figure) => {
     const stands = each.filter((r) => r.request?.stands === true).length
-    const merged = each.filter((r) => r.since?.word === 'merged').length
     return [
       {
         label: 'Still asked',
-        value: number(stands),
+        value: figure(stands),
         note: 'the request stands',
         waits: stands > 0,
       },
-      { label: 'Merged', value: number(merged), note: 'since the request' },
+      {
+        label: 'Merged',
+        value: figure(each.filter((r) => r.since?.word === 'merged').length),
+        note: 'since the request',
+      },
       {
         label: 'Taken back',
-        value: number(each.filter((r) => r.request?.stands === false).length),
-        note: 'fixed, or no longer needed',
+        value: figure(each.filter((r) => r.request?.label === TAKEN_BACK).length),
+        note: 'by PRowlet',
       },
       {
         label: 'Serious findings',
-        value: number(each.reduce((sum, r) => sum + mustFix(r.counts), 0)),
+        value: figure(each.reduce((sum, r) => sum + mustFix(r.counts), 0)),
         note: 'blockers and majors',
       },
     ]
@@ -1255,17 +1272,13 @@ const FINISHED_FIGURES = {
 }
 
 /** The figures of a list that says nothing of what happened since: how much there is and what it took. */
-function plainFigures(doc) {
+function plainFigures(doc, each, figure) {
   return [
     { label: 'Reviews', value: number(doc.total), note: 'in the last 24 hours' },
-    {
-      label: 'Pull requests',
-      value: number(newestOfEach(doc.rows).length),
-      note: 'one reviewed twice counts once',
-    },
+    { label: 'Pull requests', value: figure(each.length), note: 'each counted once' },
     {
       label: 'Repositories',
-      value: number(distinct(doc.rows, (r) => r.repo)),
+      value: figure(distinct(doc.rows, (r) => r.repo)),
       note: 'with at least one',
     },
     usedFigure(doc),
@@ -1292,7 +1305,12 @@ function usedFigure(doc) {
 }
 
 const finishedStrip = (list, doc) =>
-  strip((FINISHED_FIGURES[list] ?? plainFigures)(doc), 'What became of these')
+  strip(
+    (FINISHED_FIGURES[list] ?? plainFigures)(doc, newestOfEach(doc.rows), (count) =>
+      atLeast(count, doc.truncated === true),
+    ),
+    'What became of these',
+  )
 
 /** The words of the Now column, the tone of each. */
 const SINCE_TONE = {
@@ -1503,10 +1521,17 @@ export function backlogView(doc, now, ui = newListsUi(null), health = null) {
     strip(
       [
         { label: 'In the backlog', value: number(doc.total), note: 'not reviewed' },
-        { label: 'Repositories', value: number(repos.length), note: 'with at least one' },
+        {
+          label: 'Repositories',
+          value: atLeast(repos.length, doc.rows.length < doc.total),
+          note: 'with at least one',
+        },
         {
           label: 'Authors',
-          value: number(distinct(doc.rows, (r) => r.author)),
+          value: atLeast(
+            distinct(doc.rows, (r) => r.author),
+            doc.rows.length < doc.total,
+          ),
           note: 'who asked for your review',
         },
         { label: 'Here longest', value: longestWait(doc.rows, now), note: 'in the backlog' },

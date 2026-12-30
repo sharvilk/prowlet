@@ -12,13 +12,12 @@ import { outsideOf } from './outsideDiff.js'
 import { GROUP_ORDER, GROUP_PART, groupOf } from './homeView.js'
 import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
-import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
+import { APPROVED_WITH_PREFIX, MORE_CLAUSES, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
 import { requestNowOf } from './requestNow.js'
-import { tilesOf } from './sinceNow.js'
 import type { QueuedJob } from './watch-types.js'
 import type { FiguresOf, RowFigures } from './rowFigures.js'
-import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
+import type { Since, SinceRow } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem, ReviewNow } from './views.js'
 import type { RequestNow } from './requestNow.js'
@@ -391,8 +390,6 @@ export type FinishedDocument = {
   truncated: boolean
   /** Newest first, at most `FINISHED_ROWS`. */
   rows: FinishedRow[]
-  /** Approved only: the listed rows by what happened to them since (see `sinceNow.ts`). */
-  tiles?: SinceTiles
   /** Approved only: the pull requests that got comments and no approval, from the newest Comment rows. */
   held?: {
     count: number
@@ -413,10 +410,13 @@ export function heldReasons(row: Pick<StoredNotification, 'kind' | 'summary'>): 
   const [sentence = ''] = cleanText(row.summary.slice(REASON_PREFIX.length), 400).split(
     /\.(?:\s|$)/,
   )
-  return sentence
-    .split('; ')
-    .filter((reason) => reason !== '')
-    .map((reason) => reason[0]?.toUpperCase() + reason.slice(1))
+  return (
+    sentence
+      .split('; ')
+      // a sentence that was too long ends in the clipper's own words, which are no reason
+      .filter((reason) => reason !== '' && reason !== MORE_CLAUSES)
+      .map((reason) => reason[0]?.toUpperCase() + reason.slice(1))
+  )
 }
 
 const HELD_PULLS = 3
@@ -544,13 +544,6 @@ export function finishedDocument(
         ...figuresOf(item.jobId, item.raisedAt),
       }
     }),
-    ...(withSince && name === 'approved'
-      ? {
-          tiles: tilesOf(
-            listed.map(({ item, since }) => ({ repo: item.repo, number: item.number, since })),
-          ),
-        }
-      : {}),
     ...(held === undefined ? {} : { held }),
   }
 }

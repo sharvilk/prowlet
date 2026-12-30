@@ -199,8 +199,6 @@ const tagTone = (row, chipName) => {
   return 'queued'
 }
 
-/** The bar colour of a filter's share in "What it was". */
-
 function activityTable(doc, now, groups) {
   return h(
     'table',
@@ -659,7 +657,7 @@ export function usageView(doc, now, inbox = null) {
             aside:
               today === undefined || today.attempts === 0 || today.costUsd === null
                 ? null
-                : `Today so far ${dollars(today.costUsd)}, ${plural(today.reviews, 'review', 'reviews')}`,
+                : `Today so far ${today.partial ? 'at least ' : ''}${dollars(today.costUsd)}, ${plural(today.reviews, 'review', 'reviews')}`,
             extra: 'cost-card scr',
           },
           Array.isArray(doc.daily) && doc.daily.length > 0

@@ -34,10 +34,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Removed
 
 - The People and Bots screens and their sidebar rows. Their old addresses open Needs you.
+- What the window said twice or explained about itself: Activity's card with the share of each kind (the tabs have the
+  counts), the backlog's count in the status bar (the sidebar has it), how many reviews may run at once beside the last
+  hour's (Settings and the status bar have it), and the terminal command for removing a note (its page has a button).
 
 ### Fixed
 
 - The owl on an empty list has its eyes.
+- An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
+  Approved list.
+- "In line" on Home leads to the backlog only where it speaks of it.
 
 ## [0.1.0-beta.29] - 2026-12-29
 

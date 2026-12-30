@@ -130,6 +130,7 @@ describe('the list of repositories', () => {
       text.includes('A note can set a finding aside, but never one about security.'),
       'what a note cannot do',
     )
+    assert.match(text, /for a sensitive file, and for any file where the same review found/)
     assert.ok(text.includes('Open a repository to add or remove its notes.'))
     assert.ok(text.includes('prowlet remember <owner/repo> "<fact>"'))
     const links = flat(view).filter((n) => n.tag === 'a')

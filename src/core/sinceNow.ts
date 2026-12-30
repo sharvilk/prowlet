@@ -92,38 +92,3 @@ export function sinceOf(row: SinceRow, facts: PullSince): Since | null {
   }
   return seen.state === 'open' ? say('no change') : null
 }
-
-/** The Approved list's tiles, counted over the pull requests listed, each by its newest row. */
-export type SinceTiles = {
-  /** Approvals that still stand: nothing changed, or a follow-up was approved after the fix. */
-  standing: number
-  merged: number
-  withdrawn: number
-  /** The oldest read behind the standing count; null when no standing row has a read time. */
-  standingAsOf: string | null
-}
-
-export function tilesOf(
-  rows: readonly { repo: string | null; number: number | null; since: Since | null }[],
-): SinceTiles {
-  const tiles: SinceTiles = { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null }
-  const counted = new Set<string>()
-  for (const { repo, number, since } of rows) {
-    // rows come newest first: a pull request with two approved rows counts once, by the newer
-    const key = `${repo?.toLowerCase() ?? ''}#${number ?? ''}`
-    if (repo !== null && number !== null) {
-      if (counted.has(key)) continue
-      counted.add(key)
-    }
-    if (since === null) continue
-    if (since.word === 'merged') tiles.merged += 1
-    else if (since.word === 'approval withdrawn') tiles.withdrawn += 1
-    else if (since.word === 'no change' || since.word === 'approved after the fix') {
-      tiles.standing += 1
-      if (since.asOf !== null && (tiles.standingAsOf === null || since.asOf < tiles.standingAsOf)) {
-        tiles.standingAsOf = since.asOf
-      }
-    }
-  }
-  return tiles
-}
