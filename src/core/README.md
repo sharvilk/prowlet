@@ -1597,8 +1597,8 @@ the new login and clears the stored `login`, `teamIds` and `identityCheckedAt`, 
 A claim is refused (`claimReviewJob` throws `account_mismatch` with "GitHub has not yet been checked to answer as
 @<login>, the account PRowlet acts as; no review starts until the next pass has checked it, and the job stays
 queued", before it takes any job) unless the stored login is set and equals the pin, ignoring case. Publishing without a
-stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("head moves:
-the signed-in login is not known yet, so the pass waited"), so nothing is claimed, posted, approved or moved under the
+stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("new commits
+were not checked for: your GitHub login is not known yet"), so nothing is claimed, posted, approved or moved under the
 old identity before the next pass has asked `/user` for the new pin. A process that boots with a stored login that is
 not the pin (`prowlet init` moved it and restarted the service) clears the same three fields in `forgetIdentity`, and the
 head-move pass takes a stored login that is not the pin, ignoring case, for "not known yet" (`HeadMovePassDeps.account`),
@@ -2014,8 +2014,8 @@ clone is not tidied while the big review uses it. Nothing about standing aside i
 | The process is killed | at the next start both go back to the queue, once each, and their count comes off the day |
 
 `prowlet status` then reads `2 reviewing`, the menu bar `Reviewing 2 pull requests`, and the window lists both. The
-history of the ordinary one reads `review started while a large review stands aside`, and after a gap that ran
-reviews the big one's reads `the large review goes on: it stood aside for N reviews`. `doctor` and `service install`
+history of the ordinary one reads `review started while a large review waits its turn`, and after a gap that ran
+reviews the big one's reads `the large review goes on, after waiting for N other reviews`. `doctor` and `service install`
 take a claimed job for life only within the longest review at the configured timeouts; a gap's watcher pass records
 `lastPassAt`, which they read as life too.
 
@@ -8359,11 +8359,11 @@ unusable answer counts as a light reading (`lightRead`) unless the second readin
 
 | Where it is said | Lost entries | Whole answer unused |
 | --- | --- | --- |
-| the stored record's `why` (`lensWhy`), and the pull request's page | `2 findings could not be read (bad-line)` | `its answer could not be used (not-an-object)` |
-| the history line (`unreadNotes`) | `; 2 findings of the trace reading could not be read (bad-line)` | `; the trace reading's answer could not be used (not-an-object), so this review went on without it` |
+| the stored record's `why` (`lensWhy`), and the pull request's page | `2 findings could not be read (a line that is not in the change)` | `its answer could not be used (it was not in the agreed form)` |
+| the history line (`unreadNotes`) | `; 2 findings of the trace reading could not be read (a line that is not in the change)` | `; the trace reading's answer could not be used (it was not in the agreed form), so this review went on without it` |
 | the posted review, under "About this review" (`unreadSentences`) | `2 of the first reading's findings could not be read.` | `The first reading's answer could not be used, so this review rests on the other passes.` |
 
-The posted review never shows the reason word, and no place shows a word of the model's. The second trace is "the second
+The words in brackets come from a fixed table (`REASON_WORDS` in `lensLine.ts`). The posted review never shows them, and no place shows a word of the model's. The second trace is "the second
 reading" (and `; the deeper second reading's answer ..., so this review does not approve` in the history), the top-up
 "the extra reading". Records stored before this carry `did not finish` and read as they did.
 

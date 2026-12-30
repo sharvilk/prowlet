@@ -105,10 +105,10 @@ describe('Activity: what a row says at once, and what waits behind More', () => 
 
   it('cuts a sentence written now at its first clause', () => {
     assert.deepEqual(
-      split('reviewed, comments posted: 36 findings; large pull request (review 7)'),
+      split('reviewed, comments posted: 36 findings; review 7; large pull request'),
       {
         lead: 'reviewed, comments posted: 36 findings',
-        more: ['large pull request (review 7)'],
+        more: ['review 7', 'large pull request'],
       },
     )
     assert.deepEqual(split('you paused reviewing'), { lead: 'you paused reviewing', more: [] })
@@ -127,6 +127,18 @@ describe('Activity: what a row says at once, and what waits behind More', () => 
       [
         'review done: 2 findings; the pull request was merged meanwhile; posted a Comment review as review 7; more',
         'review done: 2 findings; the pull request was merged meanwhile; posted a Comment review as review 7',
+      ],
+      [
+        'review done: 2 findings; the Comment was not posted (paused); left a private draft as review 7; more',
+        'review done: 2 findings; the Comment was not posted (paused); left a private draft as review 7',
+      ],
+      [
+        'review done: 2 findings; the approval could not be posted (network); left a private draft as review 7',
+        'review done: 2 findings; the approval could not be posted (network); left a private draft as review 7',
+      ],
+      [
+        'review done: 2 findings; the request for changes could not be posted (server); left a private draft as review 7; more',
+        'review done: 2 findings; the request for changes could not be posted (server); left a private draft as review 7',
       ],
       [
         'review failed: ran out of time; given up after 3 attempts; reviews are paused until 12:00',

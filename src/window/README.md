@@ -747,7 +747,8 @@ happened and what became of it, and keeps the rest behind "More", a `<details>` 
 over a redraw), so rows are one height; `splitDetail` in `screens.js` cuts it at each `; ` outside brackets. Rows of
 earlier versions keep their words and are cut the same way, with the clause that says what became of it left beside the
 first (`review done: 2 findings; posted a Comment review as review 7`). "Everything recorded" on a pull request's page
-shows every sentence whole. The time cell reads the clock (with the date once the row is not
+shows the whole sentence too, up to 1,000 characters (`HISTORY_DETAIL_MAX`): what became of a review, its id and why come
+first, and `prowlet log` prints a longer one to its end. The time cell reads the clock (with the date once the row is not
 from today) and then how long ago; the full date and time is its title. Beside the table, Home's hours (asked and
 reviewed) are drawn from the inbox reply the page already holds. Tabs and pills filter by kind and by repository and
 combine; the counts on the chips count the rows the page holds (not the whole history). A row's `kind` falls into a chip:
@@ -1173,7 +1174,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 | Detail of a pull request                                          | reads that pull request's own notification and history rows (500 each), so a busy store cannot hide them, and says "older records are not shown" when either was cut      | `tests/core/ui-command.test.ts` (`shows the detail of a pull request from its own records, however much newer there is about the others`); `tests/core/tui-render.test.ts` (`says older records are not shown on a pull request's detail only when its records were cut`) |
 | Health line, here and in `prowlet inbox` (**fixed**)              | adds "the service stopped while a review was running" when that is so                              | `tests/core/inbox-command.test.ts` (`names a review that was cut off in the health line...`) |
 | `prowlet status`, today row (**fixed**)                           | "1 review, no daily cap" / "N reviews, no daily cap"                                               | `tests/core/commands-state.test.ts` (`says "1 review" for one review today and "reviews" for none or many`) |
-| History of a given-up review (**fixed**)                          | "given up after 1 attempt" / "N attempts"                                                          | `tests/core/commands-state.test.ts` (`gives the job up after the first failure when [retries] claim_attempts is 1`) |
+| History of a given-up review (**fixed**)                          | "given up after 1 try" / "N tries"                                                          | `tests/core/commands-state.test.ts` (`gives the job up after the first failure when [retries] claim_attempts is 1`) |
 
 ## The flow harness
 

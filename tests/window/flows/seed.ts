@@ -492,13 +492,13 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event(
     'review_done',
     121,
-    'reviewed, comments posted: 36 findings; follow-up: 5 of 6 earlier findings called fixed were accepted, 1 not accepted (1 with nothing cited); repository files cut at the size limit: README.md (54,307 characters left out); large pull request, planned as a change in several parts (review 6554354491)',
+    'reviewed, comments posted: 36 findings; review 4242; follow-up: 5 of 6 earlier findings called fixed were accepted, 1 not accepted (1 with nothing cited); repository files cut at the size limit: README.md (54,307 characters left out); large pull request, planned as a change in several parts',
     45 * MIN,
   )
   event(
     'review_done',
     122,
-    'review done: 2 findings; posted a Comment review as review 6554354000; large pull request, planned as a change in several parts',
+    'review done: 2 findings; posted a Comment review as review 4243; large pull request, planned as a change in several parts',
     7 * HOUR,
   )
   event(

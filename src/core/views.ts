@@ -1295,10 +1295,11 @@ export type ActivityRow = {
 }
 
 /**
- * The longest history sentence a reply carries. A review's line holds every fact about it, which is longer than a
- * notice: what is cut off here could not be read anywhere in the window.
+ * The longest history sentence a reply carries: `cleanText` reads no more of a line, and a pull request's page with its
+ * most rows (`PULL_EVENT_ROWS`), each this long, stays under the server's limit for one answer. A review's line says
+ * what became of it, its id and why first, so a longer one loses its last details; `prowlet log` prints it whole.
  */
-export const HISTORY_DETAIL_MAX = 2000
+export const HISTORY_DETAIL_MAX = OUTSIDE_TEXT_MAX
 
 /** The newest `limit` history rows, newest first. */
 export function activityView(events: readonly StoredEvent[], limit: number): ActivityRow[] {
