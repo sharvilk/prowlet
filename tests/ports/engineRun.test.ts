@@ -128,6 +128,7 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       '--settings',
       JSON.stringify({
         permissions: { deny: readDenyRules({ home: HOME_OF_RUN, checkout: '/x' }) },
+        disableAllHooks: true,
       }),
       '--strict-mcp-config',
       '--mcp-config',
