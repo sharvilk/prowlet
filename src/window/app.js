@@ -534,15 +534,19 @@ function readingPlace() {
   return rows.size > 0 ? [...rows.values()] : others.slice(0, 8)
 }
 
-/** Puts what was read back where it stood, so that a row added or taken away above it moves nothing (`heldMove`). */
-function holdReading(seen) {
+/**
+ * Puts what was read back where it stood, so that a row added or taken away above it moves nothing (`heldMove`). `at` is
+ * how far the page was scrolled: one that got too short for that has been scrolled back already, which moved no row.
+ */
+function holdReading(seen, at) {
+  const cut = at - screen.scrollTop
   const moves = seen.flatMap(({ key, top }) => {
     const box = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect()
-    return box === undefined || box.height === 0 ? [] : [box.top - top]
+    return box === undefined || box.height === 0 ? [] : [box.top - top - cut]
   })
   const by = heldMove(moves)
   // less than half a pixel is rounding, which would add up over many redraws
-  if (Math.abs(by) > 0.5) screen.scrollTop += by
+  if (Math.abs(by) > 0.5) screen.scrollTop = at + by
 }
 
 function show(nodes, { moveFocus }) {
@@ -571,7 +575,7 @@ function show(nodes, { moveFocus }) {
   placeFolds(folds)
   watchSide()
   if (!moveFocus) screen.scrollTop = top
-  holdReading(reading)
+  holdReading(reading, top)
   placeAskScroll(scrolled)
   const placed = screen.scrollTop
   fitPreview()

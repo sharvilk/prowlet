@@ -724,37 +724,57 @@ export function scrollFlows(flow: Register): void {
           await show(page, '#/')
           await page.click('#screen button[data-key="list-needs"]')
           await sleep(200)
-          await page.eval(
-            `document.querySelectorAll('#screen button[data-group][aria-expanded="false"]').forEach((b) => b.click())`,
-          )
-          await sleep(200)
+          // one at a time: each click draws the list again
+          for (let i = 0; i < 12; i++) {
+            const opened = await page.eval<boolean>(
+              `((b) => { b?.click(); return b !== null })(document.querySelector('#screen button[data-group][aria-expanded="false"]'))`,
+            )
+            if (!opened) break
+            await sleep(100)
+          }
           const groups = await page.eval<string[]>(
             `[...document.querySelectorAll('#screen button[data-group]')].map((b) => b.dataset.key)`,
           )
           let toggled = 0
-          for (const key of groups) {
-            const button = `document.querySelector('#screen button[data-key="${key}"]')`
-            const top = `Math.round(${button}.getBoundingClientRect().top)`
-            const inReach = await page.eval<boolean>(`(() => {
-            const main = document.getElementById('screen')
-            const from = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0)
-            main.scrollTop += ${button}.getBoundingClientRect().top - from - 1
-            return main.scrollTop > 0 && Math.abs(${button}.getBoundingClientRect().top - from - 1) <= 1
-          })()`)
-            if (!inReach) continue
-            for (const what of ['shut', 'opened']) {
-              const before = await page.eval<number>(top)
-              await page.eval(`${button}.click()`)
-              await sleep(150)
-              const [after, atEnd] = await page.eval<[number, boolean]>(`(() => {
+          // the taller the window, the sooner the page is too short once a group is shut
+          for (const height of [600, 700, 800, 900]) {
+            await page.viewport(1280, height)
+            await sleep(100)
+            for (const key of groups) {
+              const button = `document.querySelector('#screen button[data-key="${key}"]')`
+              const top = `Math.round(${button}.getBoundingClientRect().top)`
+              const inReach = await page.eval<boolean>(`(() => {
               const main = document.getElementById('screen')
-              return [${top}, main.scrollTop + main.clientHeight >= main.scrollHeight - 1]
+              const from = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0)
+              main.scrollTop += ${button}.getBoundingClientRect().top - from - 1
+              return main.scrollTop > 0 && Math.abs(${button}.getBoundingClientRect().top - from - 1) <= 1
             })()`)
-              // a page that got too short to hold it there ends at its foot
-              if (what === 'shut' && atEnd) break
-              toggled += 1
-              if (Math.abs(after - before) > 1)
-                moved.push(`Home, ${key} ${what} at the top of the view: ${before} -> ${after}`)
+              if (!inReach) continue
+              for (const what of ['shut', 'opened']) {
+                const before = await page.eval<number>(top)
+                await page.eval(`${button}.click()`)
+                await sleep(150)
+                assert.equal(
+                  await page.eval<string>(`${button}.getAttribute('aria-expanded')`),
+                  what === 'shut' ? 'false' : 'true',
+                  `${key} was not ${what}`,
+                )
+                const [after, atEnd] = await page.eval<[number, boolean]>(`(() => {
+                const main = document.getElementById('screen')
+                return [${top}, main.scrollTop + main.clientHeight >= main.scrollHeight - 1]
+              })()`)
+                // a page that got too short to hold it there ends at its foot
+                if (what === 'shut' && atEnd) {
+                  await page.eval(`${button}.click()`)
+                  await sleep(100)
+                  break
+                }
+                toggled += 1
+                if (Math.abs(after - before) > 1)
+                  moved.push(
+                    `Home, ${key} ${what} at the top of the view, ${height} high: ${before} -> ${after}`,
+                  )
+              }
             }
           }
           assert.ok(toggled >= 2, 'no group could be shut and opened at the top of the view')

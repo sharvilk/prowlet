@@ -2234,7 +2234,8 @@ export function newScrollMemory() {
 /**
  * How far to scroll after a redraw so that what was read stays where it stood: `moves` is how far each row or card that
  * was in view and is still there has moved, the topmost first. The topmost decides. Only when it moved and no other
- * moved with it did it go to another place in its list: then the page stays with the others.
+ * moved with it did it go to another place in its list: then the page stays with the others. When rows change above it
+ * and right below it in one redraw the two cannot be told apart, and it is the topmost alone that moves.
  */
 export function heldMove(moves) {
   const [first = 0] = moves

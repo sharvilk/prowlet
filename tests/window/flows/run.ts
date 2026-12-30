@@ -216,6 +216,12 @@ flow('open', async ({ page }, step) => {
       `window.__same === undefined && document.querySelector('#owl .o-scan') !== null && document.querySelector('#screen > *') !== null`,
       'the page to open again',
     )
+    assert.equal(
+      await page.eval(
+        `matchMedia('(prefers-reduced-motion: reduce)').matches + ' ' + document.getElementById('owl').dataset.state`,
+      ),
+      'true needs-reviewing',
+    )
     // what stands before and after an element moves on its own, and only this list has it
     const moves = (): Promise<string[]> =>
       page.eval<string[]>(
