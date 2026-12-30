@@ -10,6 +10,34 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
+- A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
+  `[rereview] quiet_minutes`.
+- A document named for secrets (`SECRETS.md`, `credentials.rst`) no longer counts as a secrets file, so it can be
+  approved. Source files, scripts, data, keys, `.env` files and folders of secrets are as before.
+- A minor open question about whether the pull request does what it says is a plain minor question: it can follow the
+  merge when the check says so. One about security still holds.
+- A Comment written while PRowlet's request for changes stands says so, also when that review would ask for nothing.
+- A file too large for one Read (over 48 KB, or changed past line 2000) is read by the line ranges that changed, so it
+  no longer stays unread for its size. One with more changed places than 8 calls can hold can still stay unread.
+- A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
+- A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
+  merging. A standing request is taken back for such a problem when a later review says it can follow.
+- When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and
+  tells you it is your call. The finding is posted and holds the approval as before.
+
+### Fixed
+
+- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
+  the lines that came back count.
+- A changed line in a notebook (`.ipynb`) or a PDF never counts as read, and neither does any answer to a Read that is
+  not the file's own lines. Claude Code returns a notebook as cells and leaves part of it out, so a review that changed
+  one says it was not read in full.
+
+## [0.1.0-beta.31] - 2026-12-30
+
 ### Security
 
 - A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
@@ -39,21 +67,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `health.queue.failed` is unchanged.
 - One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
   the newest.
-- A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
-- A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
-  `[rereview] quiet_minutes`.
-- A document named for secrets (`SECRETS.md`, `credentials.rst`) no longer counts as a secrets file, so it can be
-  approved. Source files, scripts, data, keys, `.env` files and folders of secrets are as before.
-- A minor open question about whether the pull request does what it says is a plain minor question: it can follow the
-  merge when the check says so. One about security still holds.
-- A Comment written while PRowlet's request for changes stands says so, also when that review would ask for nothing.
-- A file too large for one Read (over 48 KB, or changed past line 2000) is read by the line ranges that changed, so it
-  no longer stays unread for its size. One with more changed places than 8 calls can hold can still stay unread.
-- A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
-- A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
-  merging. A standing request is taken back for such a problem when a later review says it can follow.
-- When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and
-  tells you it is your call. The finding is posted and holds the approval as before.
 
 ### Fixed
 
@@ -98,11 +111,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The e-mail address of the Claude account you are signed in with is taken out of everything PRowlet posts, sends or
   prints for sharing, in code and drawings as in prose, also with a `+tag` and where `@` or the dots are written as
   entities, percent signs or escapes. Claude Code can show a review that address. Other people's addresses are left as they are.
-- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
-  the lines that came back count.
-- A changed line in a notebook (`.ipynb`) or a PDF never counts as read, and neither does any answer to a Read that is
-  not the file's own lines. Claude Code returns a notebook as cells and leaves part of it out, so a review that changed
-  one says it was not read in full.
 
 ## [0.1.0-beta.30] - 2026-12-29
 
