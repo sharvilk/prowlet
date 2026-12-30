@@ -95,6 +95,10 @@ follow after the merge (until 0.1.0-beta.21, up to five), `lenient` carries any 
 major or a blocker, a finding above a nit from the security check, or an open question that is major, from the security
 check, or about what the pull request says it does.
 
+**Not released yet.** A minor open question about whether the pull request does what it says counts as one minor, like
+any other plain minor question, unless it is also about security. **Why.** It can follow the merge as a minor finding
+of that kind already could.
+
 **Why.** A reviewer who holds back every approval for a small remark is one people stop asking.
 
 **Setting:** `approval_mode`.
