@@ -615,7 +615,7 @@ h1.lh {
   display: grid;
   flex: 1 1 0;
   min-height: 0;
-  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 .split > .gcol {
@@ -894,7 +894,8 @@ p.pv-meta {
     min-height: 0;
     grid-template-rows: auto;
   }
-  .column-main > .lcard {
+  .column-main > .lcard,
+  .split {
     flex: none;
   }
   .lcard,

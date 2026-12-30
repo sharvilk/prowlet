@@ -722,10 +722,10 @@ function attemptsCard(doc, now, keys) {
                     a.title ? h('span', { class: 'att-title', title: a.title }, a.title) : null,
                   ),
                   h('td', {}, attemptWords(a)),
-                  timed ? h('td', { class: 'num' }, shortFigure(tookWords(a.tookMs))) : null,
+                  timed ? h('td', { class: 'num took' }, shortFigure(tookWords(a.tookMs))) : null,
                   h(
                     'td',
-                    { class: 'num' },
+                    { class: 'num tokens' },
                     a.totals.outputTokens === null ? NOT_REPORTED : number(a.totals.outputTokens),
                   ),
                   h(
