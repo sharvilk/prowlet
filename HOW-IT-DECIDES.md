@@ -164,7 +164,7 @@ the first look would then go unread.
 
 ### A pull request a bot opened is reviewed, and never approved
 
-**Not released yet.** Dependabot, an agent app or any other bot that asks for your review is reviewed like a person. Its
+**Released in 0.1.0-beta.30.** Dependabot, an agent app or any other bot that asks for your review is reviewed like a person. Its
 review is posted or drafted by your repository's settings, as a member's would be, unless it comes from a fork, which
 stays with you. PRowlet never approves one.
 
