@@ -508,6 +508,39 @@ function placeFolds(states) {
   }
 }
 
+/** Parts that stand still while the page scrolls, or stand beside what is read: none of them tells where the reader is. */
+const NOT_READ = '.column-side, thead, .pr-tabrow, .ask-foot'
+
+/**
+ * What the reader has at the top of the view: the first few things there that a redraw draws again under the same key,
+ * and where they stand. Empty at the very top of a page, where news is meant to push in, and on the Ask tab, which keeps
+ * its own place.
+ */
+function readingPlace() {
+  if (screen.scrollTop === 0 || screen.querySelector('#ask-input') !== null) return []
+  const view = screen.getBoundingClientRect()
+  const from = view.top + (parseFloat(window.getComputedStyle(screen).scrollPaddingTop) || 0)
+  const seen = []
+  for (const one of screen.querySelectorAll('[data-key]')) {
+    const { top, height } = one.getBoundingClientRect()
+    if (height === 0 || top < from || top > view.bottom || one.closest(NOT_READ) !== null) continue
+    seen.push({ key: one.dataset.key, top })
+    if (seen.length === 8) break
+  }
+  return seen
+}
+
+/** Puts the first of those that is still there back where it stood, so that a row added above it moves nothing. */
+function holdReading(seen) {
+  for (const { key, top } of seen) {
+    const box = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect()
+    if (box === undefined || box.height === 0) continue
+    // less than half a pixel is rounding, which would add up over many redraws
+    if (Math.abs(box.top - top) > 0.5) screen.scrollTop += box.top - top
+    return
+  }
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
   const inside =
@@ -515,8 +548,9 @@ function show(nodes, { moveFocus }) {
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
-  // a live update never moves the page
+  // a live update never moves the page, nor what is read on it when a row comes in above
   const top = screen.scrollTop
+  const reading = moveFocus ? [] : readingPlace()
   const folds = moveFocus ? [] : foldStates()
   const elements = nodes.map((node) => toDom(document, node))
   // a screen's title is its first node: the top bar shows it, beside the search and Pause
@@ -533,6 +567,7 @@ function show(nodes, { moveFocus }) {
   placeFolds(folds)
   watchSide()
   if (!moveFocus) screen.scrollTop = top
+  holdReading(reading)
   placeAskScroll(scrolled)
   const placed = screen.scrollTop
   fitPreview()

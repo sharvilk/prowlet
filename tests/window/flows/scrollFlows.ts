@@ -670,10 +670,22 @@ export function scrollFlows(flow: Register): void {
               Date.now(),
             )
           }
-          const where = `(() => {
+          // At the top: the scroll itself. Further down: the row that is read, by its key, and where it stands.
+          const where = (key: string | null): string => `(() => {
           const main = document.getElementById('screen')
           const side = main.querySelector('.column-side')
-          return [Math.round(main.scrollTop), side ? Math.round(side.getBoundingClientRect().top) : 0]
+          const aside = side ? Math.round(side.getBoundingClientRect().top) : 0
+          const view = main.getBoundingClientRect()
+          const rows = [...main.querySelectorAll('tbody [data-key], article [data-key], .ask-turn')]
+          const key = ${JSON.stringify(key)}
+          const row = key !== null
+            ? rows.find((r) => r.dataset.key === key)
+            : main.scrollTop === 0 ? undefined : rows.find((r) => {
+                const box = r.getBoundingClientRect()
+                return box.height > 0 && box.top > view.top + 60 && box.top < view.bottom
+              })
+          if (row === undefined) return [key === null ? null : 'gone: ' + key, Math.round(main.scrollTop), aside]
+          return [row.dataset.key, Math.round(row.getBoundingClientRect().top), aside]
         })()`
           const moved: string[] = []
           for (const [name, hash, clicks] of LIVE) {
@@ -693,10 +705,15 @@ export function scrollFlows(flow: Register): void {
                 if (hash === '#/activity' || hash === '#/' || hash === pull(SCROLL_PULLS.asked))
                   changes.push(['new row', () => row('acme/api', 1001)])
                 for (const [what, change] of changes) {
-                  const before = await page.eval<number[]>(where)
+                  const before = await page.eval<[string | null, number, number]>(where(null))
                   await redrawn(change)
-                  const after = await page.eval<number[]>(where)
-                  if (after[0] !== before[0] || after[1] !== before[1])
+                  const after = await page.eval<[string | null, number, number]>(where(before[0]))
+                  // a pixel is the rounding of a place that falls between two
+                  if (
+                    after[0] !== before[0] ||
+                    Math.abs(after[1] - before[1]) > 1 ||
+                    after[2] !== before[2]
+                  )
                     moved.push(`${name}, ${selector}, ${place}, ${what}: ${before} -> ${after}`)
                 }
               }

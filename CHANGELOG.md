@@ -41,7 +41,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   the newest.
 - The window has one scroll: the page under the top bar moves as a whole, and no card, list, column or tab scrolls by
   itself. Table headings and a pull request's tabs stay at the top, the Ask field at the foot, and a side column or a
-  list's preview that fits stays in view. A redraw never moves the page, the keyboard's focus is scrolled clear of what
+  list's preview that fits stays in view. A redraw never moves the page, nor the row you are reading when a new one comes in above it, the keyboard's focus is scrolled clear of what
   sticks, and the page keys work from Refresh, the owl and the side menu.
 - The window's side menu has more room between its rows and groups.
 - A pull request's page no longer calls a question rated major a major: "8 of the 51 questions are serious and would
