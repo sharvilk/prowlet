@@ -957,6 +957,45 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
     await page.click('button[data-key="chip-kind:all"]')
     assert.equal(await page.count('#screen a.repo'), all)
   })
+  await step(
+    'Activity: a row says what happened, and More opens the rest by keyboard',
+    async () => {
+      await go(page, '#/activity', title('Activity'))
+      const fold = `[...document.querySelectorAll('#screen .act-more')].find((d) => d.closest('tr').innerText.includes('36 findings'))`
+      const lead = await page.eval<string>(`${fold}.closest('td').innerText`)
+      assert.match(lead, /reviewed, comments posted: 36 findings\s*More$/)
+      // an earlier version's row keeps what became of the review beside its count
+      await has(page, 'review done: 2 findings; posted a Comment review as review 6554354000')
+      await page.eval(`${fold}.querySelector('summary').focus()`)
+      await page.press('Enter')
+      assert.equal(await page.eval<boolean>(`${fold}.open`), true)
+      await has(page, '54,307 characters left out')
+      // a redraw leaves it open
+      await page.eval(`(() => {
+      document.querySelector('#screen > *').dataset.drawnBefore = 'yes'
+      const real = Date.now
+      Date.now = () => real() + 3600000
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+      await page.waitFor(
+        `document.querySelector('#screen > *') !== null && document.querySelector('[data-drawn-before]') === null`,
+        'the screen to be drawn again',
+      )
+      assert.equal(await page.eval<boolean>(`${fold}.open`), true)
+      await page.press('Enter')
+      for (const [width, height] of [
+        [1512, 822],
+        [1000, 700],
+      ] as const) {
+        await page.viewport(width, height)
+        await page.shot(`activity-${width}-closed`)
+        await page.eval(`${fold}.open = true; ${fold}.scrollIntoView({ block: 'center' })`)
+        await page.shot(`activity-${width}-open`)
+        await page.eval(`${fold}.open = false`)
+      }
+      await page.viewport(1280, 800)
+    },
+  )
   await step('Usage shows its figures and the chart', async () => {
     await go(page, '#/usage', title('Usage'))
     for (const text of ['Last 7 days', 'Last 30 days', 'Where the tokens go', 'Limits'])
