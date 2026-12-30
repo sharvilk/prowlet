@@ -40,6 +40,7 @@ import type { Coverage } from './coverage.js'
 import {
   DOCS_EXTENSIONS,
   DOCS_TEXT_NAMES,
+  INSTRUCTION_FOLDERS,
   chartRootsOf,
   firstSensitiveKind,
   isOrdinaryFile,
@@ -74,14 +75,6 @@ const NOT_TEST_FOLDERS: ReadonlySet<string> = new Set([
   'api',
   'functions',
   'public',
-])
-/** Markdown in these folders is loaded by tools as instructions, so it is not documentation. */
-const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
-  'commands',
-  'agents',
-  'rules',
-  'prompts',
-  'skills',
 ])
 /** A line that makes Markdown code to a site generator (MDX imports and exports, a Vue script block). */
 const CODE_LINE = /^[ \t]*((import|export)[ \t{*]|<script)/m

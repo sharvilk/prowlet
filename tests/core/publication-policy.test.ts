@@ -25,6 +25,7 @@ import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publicat
 import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { changedFilesOf } from '../../src/core/changedFiles.js'
+import { classifyPath } from '../../src/core/fileKinds.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { clearState, openApproval, standing as requestBy } from '../approvalFixtures.js'
 
@@ -3119,11 +3120,10 @@ describe('the allow-list: only ordinary source, test and documentation files are
     assert.equal(sensitiveKind(file('x/AGENTS.override.md')), 'review-instructions')
   })
 
-  it('a migration, a secrets file and infrastructure written as ordinary code still go to the owner by the fixed list', () => {
+  it('a migration and infrastructure written as ordinary code still go to the owner by the fixed list', () => {
     const cases: [string, string][] = [
       ['app/migrations/0002_auto.py', 'migration'],
       ['db/migrate/20260101_add_users.rb', 'migration'],
-      ['src/secrets.ts', 'secrets'],
       ['infra/app.ts', 'infrastructure'],
     ]
     for (const [p, kind] of cases) {
@@ -3803,5 +3803,95 @@ describe('a bot is an author like any other', () => {
     const forked = asBot(withFacts({ fork: true }))
     assert.equal(reasonOf(approving(forked)), 'fork')
     assert.equal(reasonOf(approving(withFacts({ authorAssociation: 'NONE' }))), 'untrusted_author')
+  })
+})
+
+describe('a file that is about secrets is not a secrets file', () => {
+  const kindOf = (path: string) => sensitiveKind({ path, oldPath: null, changedLines: ['+x'] })
+
+  it('a document, a source file or a test file named for secrets', () => {
+    for (const path of [
+      'standards/SECRETS.md',
+      'docs/secrets.md',
+      'secrets.md',
+      'SECRET.rst',
+      'docs/credentials.adoc',
+      'CREDENTIALS.markdown',
+      'services/api/SECRETS.md',
+      'src/secrets.ts',
+      'src/secret.py',
+      'lib/credentials.rb',
+      'pkg/secrets.go',
+      'app/Secrets.java',
+      'src/secrets.test.ts',
+      'tests/credentials.spec.js',
+      'internal/store/secrets_test.go',
+      'src/commands/secrets.ts',
+    ]) {
+      assert.equal(kindOf(path), null, path)
+      assert.deepEqual(classifyPath(path), ['secrets'], `the scrutiny pass still looks: ${path}`)
+    }
+  })
+
+  it('everything that may hold one, as before', () => {
+    for (const path of [
+      '.env',
+      '.env.production',
+      'config/.env.md',
+      'secrets/.env.ts',
+      'certs/server.pem',
+      'certs/server.key',
+      'secrets.p12',
+      'id_rsa',
+      'keys/id_ed25519.pub',
+      'docs/secrets.gpg',
+      'secrets',
+      'credentials',
+      'secrets.json',
+      'secrets.yaml',
+      'secret.toml',
+      'credentials.ini',
+      'secrets.txt',
+      'secrets.sh',
+      'secrets.xml',
+      'secrets.env',
+      'app.secrets.env',
+      'db-secrets.json',
+      'prod-secrets.yml',
+      'x.sops.yaml',
+      'secrets/prod.json',
+      'secrets/prod.yaml',
+      'secrets/token',
+      'secrets/token.txt',
+      'secrets/export.sh',
+      'secrets/README.md',
+      'secret/notes.md',
+      'secrets/secrets.md',
+      'src/secrets/index.ts',
+      '.secrets/notes.md',
+      '.secrets/load.py',
+      '.aws/credentials',
+      '.aws/notes.md',
+      '.ssh/config',
+      '.netrc',
+      '.pgpass',
+      '.htpasswd',
+      'rules/secrets.md',
+      'prompts/credentials.md',
+    ]) {
+      assert.equal(kindOf(path), 'secrets', path)
+    }
+  })
+
+  it('a rename from or to a secrets file is still one', () => {
+    for (const [oldPath, path] of [
+      ['.env', 'docs/secrets.md'],
+      ['docs/secrets.md', 'secrets.json'],
+    ]) {
+      assert.equal(
+        sensitiveKind({ path: path!, oldPath: oldPath!, changedLines: ['+x'] }),
+        'secrets',
+      )
+    }
   })
 })

@@ -72,6 +72,16 @@ use the word loosely, and each such minor blocked. A major or a blocker about se
 **Measured** together with the entry above on 58 posted reviews: by findings alone 2 could be approved before, 5 with
 nits out of the way, 10 with both.
 
+### A file about secrets is not a secrets file
+
+**Not released yet.** `docs/SECRETS.md` or `src/secrets.ts` is decided like any document or source file. What still
+always needs you: `.env` files, keys and certificates, credential files and data named for secrets (json, yaml, txt and
+the like, or no ending), and everything in a `secrets/`, `.secrets/`, `.aws/` or `.ssh/` folder. The check of the text
+for secrets is unchanged, and the security scrutiny still looks at such a file.
+
+**Why.** The name of a standard about handling secrets held every pull request that touched it. When in doubt (a shell
+script, an unknown ending, a secrets folder) the file stays one.
+
 ### Three approval modes, and `balanced` is the default
 
 **Released in 0.1.0-beta.10.** `strict` approves nothing above a nit, `balanced` carries minor findings that can
