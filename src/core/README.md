@@ -173,13 +173,13 @@ typed `Bot`, or a login ending in `[bot]`. That one test is used everywhere, and
 
 `bot_author` is a retired reason: versions that did not review bots stored it in `pr_checks`. Nothing produces it now.
 `needsCheck` (`recheck.ts`) reads such a row once more the next time the search or a notification shows its pull request,
-at one request each (`confirmations_per_pass` spreads them), and the new decision holds like any other. A row the first
-search listed keeps its `baseline`, so that pull request goes to the backlog; a later one is queued. The sentence for
-the stored reason stays in `history.ts`, for old rows.
+at one request each (`confirmations_per_pass` spreads them), and the new decision holds like any other. One that nothing
+happened on since goes to the backlog, see [below](#the-first-start-and-the-backlog); one with news is queued. The
+sentence for the stored reason stays in `history.ts`, for old rows.
 
 ```
-stored skip bot_author ─► seen again ─► read ─► gate ─► accepted ─┬─ baseline ─► backlog
-                                                  │               └─ else ─────► queued
+stored skip bot_author ─► seen again ─► read ─► gate ─► accepted ─┬─ no news since ─► backlog
+                                                  │               └─ else ──────────► queued
                                                   └─► refused for a reason that holds as usual
 ```
 
@@ -277,7 +277,8 @@ finished, in this order (`baseline.ts`):
     reviewed, or finished, and was not a dry run (no clock is read) .. never backlog: the rules below are skipped
  1. the pull request was backlog before ............................ backlog (sticky, see below)
  2. listed by the first search (open at the first start; a later
-    notification for it, a push for example, changes nothing) ....... backlog
+    notification for it, a push for example, changes nothing), or
+    found again by a search after only a rule had left it out ....... backlog
  3. GitHub dated the request: a notification whose reason was
     review_requested, at its updated_at ............................ backlog iff before the first start
  4. the first search was COMPLETE and covered this repository's
@@ -306,6 +307,13 @@ allow-list entries it covered remembered (`baselineScopes`). A search that is no
 1,000 open requests overall, counted across all repositories, or `incomplete_results`), what it did see is still
 listed, and everything else is judged by the times above, so requests keep arriving as new meanwhile: more open
 requests somewhere else never block new ones.
+
+**When a rule goes.** A pull request can have been left out by a rule alone: an author or a label on the skip list, team
+requests turned off, a repository that was not allowed, or a rule an earlier version had (`RULE_SKIPS` in
+`watch-types.ts`). When that rule goes, all of them would be new at once, and each would start a review. So a search that
+finds one with the same `updated_at` as when it was left out (`onlyTheRuleChanged` in `recheck.ts`) lists it like the
+first search did, and it waits in the backlog. One that had a push, a comment or a new request since is judged by the
+rules below, and is queued when it is new.
 
 What the user sees: a request that arrives after the first start is queued. That includes a request GitHub dated
 (through its notification) after the first start when the first search only succeeded on a later pass (the first
