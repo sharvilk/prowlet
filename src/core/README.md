@@ -8797,6 +8797,21 @@ is asked for in windows that code works out, for the read pass and for the top-u
  line 1000 and line 5000 changed ──► { offset: 980, limit: 41 }, { offset: 4980, limit: 41 }
 ```
 
+**A Read that returned less than it was asked for** (`linesShown`, `streamRun.ts`). Claude Code answers a whole-file
+Read over its token cap with success and the first page only, and a Read that starts past the end with success and a
+warning in place of the file. The stream says so in one or both of two places, and the call keeps one number for it,
+`shown`; coverage and the kept passes go by that number:
+
+| What says it | Counts as read |
+| --- | --- |
+| the line's structured `tool_use_result` has `file.truncatedByTokenCap` | its `numLines`, less the last one, which may be cut; nothing when there is no number |
+| the result's text starts with `[Truncated: PARTIAL view` and names `showing lines 1-N of M total` once | N |
+| the result's text starts with that sentence and names no such lines, or names them twice | nothing |
+| the result's text starts with the warning that the file is shorter than the given offset | nothing |
+
+Both sentences are believed only at the very start of a result. Every line of a file follows its line number, so a file
+that holds one of them changes nothing. `shown` 0 also means the Read opened nothing.
+
 The proof does not change: a changed line counts only when a successful Read returned it, so a window that fails (a
 window of very long lines can still be too large) leaves the file unread. The top-up, when it reads for an approval,
 counts on the read pass only for a file that pass would really be given (`readPassTakes`), not for every document or

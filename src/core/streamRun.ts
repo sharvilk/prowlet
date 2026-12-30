@@ -89,6 +89,11 @@ export type ToolCall = {
   /** A Read gave an offset or limit that is present but not a usable number: it covers nothing. Only set when true. */
   invalidWindow?: true
   /**
+   * The lines a Read returned from its offset, when Claude Code says that is less than it was asked for; 0 is none
+   * that can be counted. Only set then.
+   */
+  shown?: number
+  /**
    * A call to a name that is no tool (`json`), which Claude Code answered with "No such tool available". Not
    * forbidden and not refused: it is only counted. Only set when true.
    */
@@ -112,6 +117,40 @@ function contentOf(line: Record<string, unknown>): Record<string, unknown>[] {
 }
 
 type Field = { value: number | null; invalid: boolean }
+
+/** Claude Code's own opening words for a Read that returned only a first part of a file. */
+const PARTIAL_VIEW = '[Truncated: PARTIAL view \u2014 '
+/** Its words, in place of the file, for a Read that began past the file's end. */
+const PAST_THE_END =
+  '<system-reminder>Warning: the file exists but is shorter than the provided offset'
+const SHOWN_LINES =
+  /: showing lines 1-([0-9]{1,7}) of [0-9]{1,7} total \([0-9]+ tokens, [^\n]*\)\. Call /
+
+/** The lines the banner says were shown, or 0 when they cannot be read from it exactly. */
+function bannerLines(banner: string): number {
+  // the file's own name stands before the words read here, so words that stand twice cannot be told apart
+  if (banner.split(': showing lines ').length !== 2) return 0
+  return Number(SHOWN_LINES.exec(banner)?.[1] ?? 0)
+}
+
+/**
+ * How many lines a Read returned when Claude Code says it returned less than it was asked for, else null. Two places
+ * say so: the line's structured `tool_use_result`, and the very start of the result's text. A file's own text never
+ * stands at that start, since every line of it follows its line number, so a file that holds these words says nothing.
+ */
+function linesShown(content: unknown, output: unknown): number | null {
+  const text = resultText(content)
+  if (text.startsWith(PAST_THE_END)) return 0
+  const said: number[] = []
+  if (text.startsWith(PARTIAL_VIEW)) said.push(bannerLines(text.split('\n', 1)[0] as string))
+  const file = isRecord(output) && isRecord(output.file) ? output.file : null
+  if (file?.truncatedByTokenCap === true) {
+    const lines = file.numLines
+    // the last line of such a page may be cut off
+    said.push(typeof lines === 'number' && Number.isSafeInteger(lines) && lines > 0 ? lines - 1 : 0)
+  }
+  return said.length === 0 ? null : Math.min(...said)
+}
 
 /**
  * One window field of a Read: absent is `null` and valid; present is valid only as a whole number
@@ -374,6 +413,8 @@ function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamR
           )
         }
         call.ok = block.is_error !== true
+        const shown = call.tool === 'Read' ? linesShown(block.content, line.tool_use_result) : null
+        if (shown !== null) call.shown = shown
         markSlip(call, names[at as number], block)
       }
     }

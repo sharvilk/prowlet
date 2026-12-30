@@ -25,7 +25,8 @@
 //
 // A Read call covers the lines of its window. A field the call left out gets its default (line 1,
 // DEFAULT_READ_LINES lines, and no window is credited with more than that); a field it gave that is
-// not a usable number makes the Read cover nothing. A Read is counted once, under its first reason:
+// not a usable number makes the Read cover nothing. A Read that Claude Code answered with less than it was asked for
+// (`shown`, read where the stream is read) covers only those lines, and nothing when they cannot be told. A Read is counted once, under its first reason:
 // outside the checkout, then an unusable window. `noRead` is true unless a successful Read opened a changed file. A path ending in a slash names a folder and covers nothing. Reads of one file are merged, so two calls that together span a hunk cover it. A Read that
 // failed, or that has no result in the stream, or that names a file outside the checkout, covers
 // nothing. Grep and Glob are counted for the record and never count as reading a file.
@@ -183,7 +184,11 @@ type Span = { start: number; end: number }
  */
 function windowOf(call: ToolCall): Span {
   const start = Math.max(1, call.offset ?? 1)
-  const length = Math.min(call.limit ?? DEFAULT_READ_LINES, DEFAULT_READ_LINES)
+  const length = Math.min(
+    call.limit ?? DEFAULT_READ_LINES,
+    call.shown ?? DEFAULT_READ_LINES,
+    DEFAULT_READ_LINES,
+  )
   return { start, end: start + length - 1 }
 }
 
@@ -211,6 +216,7 @@ export function filesRead(
     if (call.tool !== 'Read' || call.path === null || call.path.endsWith('/')) continue
     const inside = insideRoot(call.path, root)
     if (inside === null || call.invalidWindow === true || call.ok !== true) continue
+    if (call.shown === 0) continue
     files.add(comparablePath(inside))
   }
   return files
@@ -303,7 +309,8 @@ export function computeCoverage(input: CoverageInput): Coverage {
       readsInvalidWindow++
       continue
     }
-    if (call.ok !== true) continue
+    // a Read that returned nothing that can be counted opened nothing
+    if (call.ok !== true || call.shown === 0) continue
     const key = comparablePath(inside)
     if (changedKeys.has(key)) changedReads++
     spansByFile.set(key, [...(spansByFile.get(key) ?? []), windowOf(call)])
