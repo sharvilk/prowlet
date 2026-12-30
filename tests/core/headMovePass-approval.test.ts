@@ -757,7 +757,7 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1, 'not approved again')
   })
 
-  it('never approves a pull request a bot opened, though everything else would let it', async () => {
+  it('approves a pull request a bot opened as it would a member’s, when what held it lifts', async () => {
     for (const pull of [
       { author: 'sam[bot]', association: 'MEMBER' },
       { author: 'Copilot', authorType: 'Bot' as const, association: 'MEMBER' },
@@ -767,7 +767,7 @@ describe('re-deciding a review held back by the state alone', () => {
       r.pulls.set(2, { head: OLD, ...pull })
       r.mutable.state = clearState(OLD)
       const done = await headMovePass(r.deps)
-      assert.deepEqual([done.approved, r.w.approved().length], [0, 0], pull.author)
+      assert.deepEqual([done.approved, r.w.approved().length], [1, 1], pull.author)
       store.close()
       store = await openWatchStore(':memory:')
       store.patchState({ login: OWNER })

@@ -255,6 +255,14 @@ still there, or unsure. An approval is meant to come from problems being fixed, 
 **Measured:** 0.1.0-beta.19 reads fixes better. Of 78 findings carried over from earlier reviews on the day it came out,
 before it did, 65 were in fact fixed or not true; of the 37 after that, 3.
 
+**Not released yet.** The new commit has to stand still for five minutes before the follow-up is queued (it was ten),
+the same as for a first review. **Why.** A follow-up is often what a merge waits for, and takes 8 minutes itself
+(median). On 70 pull requests of one person, 4 of 20 were merged within 15 minutes of their last commit and 8 within
+30. The price: 30 of 191 pushes were followed by another between 5 and 15 minutes later, so some follow-ups are now
+of a version that was about to change.
+
+**Setting:** `quiet_minutes` in `[rereview]`; a number you wrote is kept.
+
 ## What is posted
 
 ### Private drafts by default

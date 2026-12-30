@@ -762,7 +762,7 @@ describe('the tie-break settings', () => {
 
 describe('the [rereview] table', () => {
   it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
-    const defaults = { keepReviewDays: 7, onNewCommits: true, quietMinutes: 10 }
+    const defaults = { keepReviewDays: 7, onNewCommits: true, quietMinutes: 5 }
     assert.deepEqual(load('').rereview, defaults)
     assert.deepEqual(load('[rereview]\n').rereview, defaults)
   })

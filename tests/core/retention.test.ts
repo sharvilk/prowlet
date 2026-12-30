@@ -85,7 +85,7 @@ describe('the [rereview] table', () => {
       { keep_review_days: 30, on_new_commits: false, quiet_minutes: 5000 },
       (key, problem) => said.push(`${key}: ${problem}`),
     )
-    assert.deepEqual(settings, { keepReviewDays: 30, onNewCommits: false, quietMinutes: 10 })
+    assert.deepEqual(settings, { keepReviewDays: 30, onNewCommits: false, quietMinutes: 5 })
     assert.deepEqual(said, [
       'rereview.quiet_minutes: must be a whole number of minutes from 0 to 1440',
     ])
