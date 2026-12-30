@@ -1719,8 +1719,8 @@ describe('what a pass costs', () => {
     await headMovePass(gone.deps)
     assert.equal(
       gone.gh.paths().length,
-      3,
-      'taken back: the pull request, the look that it is still there, and the proof before the dismissal',
+      4,
+      'taken back: the pull request, the look that it is still there, the proof, and the head again before the dismissal',
     )
     assert.equal(reads(gone, 1), 2)
   })

@@ -4425,6 +4425,16 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 | the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
+**The head is read again right before the dismissal** (one more read per dismissal). The review or the pass judged one
+head; commits pushed since are ones nobody has looked at, so nothing is written for them, and the next pass decides on
+the new head.
+
+| Read again right before the write | Written | `clearRequest` answers |
+| --- | --- | --- |
+| the head the decision was made on | the dismissal | `cleared` |
+| another head | nothing; the request stands | `moved` |
+| the pull request cannot be read | nothing; the request stands | `moved` |
+
 **The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
 the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
 finished review's record replaces it. A death after the send therefore leaves both the row, which the pass reconciles,

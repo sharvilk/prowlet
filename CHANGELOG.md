@@ -59,6 +59,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A request for changes is not taken back when a commit was pushed while PRowlet was deciding: the pull request is read
+  once more right before the dismissal, and the next pass looks at the new commit first.
+
 - The e-mail address of the Claude account you are signed in with is taken out of everything PRowlet posts, sends or
   prints for sharing, in code and drawings as in prose, also where `@` or the dots are written as entities or percent
   signs. Claude Code can show a review that address. Other people's addresses are left as they are.

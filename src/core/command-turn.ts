@@ -1447,6 +1447,7 @@ export async function claimAndReview(
                 },
                 row,
                 why,
+                job.headSha,
               )
         },
       },
