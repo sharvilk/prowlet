@@ -358,8 +358,14 @@ function markBusy() {
 function focusKey(key) {
   const target =
     key === undefined ? null : document.querySelector(`[data-key="${CSS.escape(key)}"]`)
-  ;(target ?? document.getElementById('title'))?.focus()
+  giveBack(target ?? document.getElementById('title'))
 }
+
+/**
+ * Gives focus back after the page drew something again. The reader did not ask for this focus, and the thing that holds
+ * it may be far up the page by now, so it never scrolls.
+ */
+const giveBack = (element) => element?.focus({ preventScroll: true })
 
 /** Where the owner is in a text field: the caret or selection with its direction, and how far the field is scrolled. */
 function fieldPlace(element) {
@@ -469,6 +475,7 @@ function show(nodes, { moveFocus }) {
   placeFolds(folds)
   if (!moveFocus) screen.scrollTop = top
   placeAskScroll(scrolled)
+  const placed = screen.scrollTop
   watchSide()
   fitPreview()
   markBusy()
@@ -478,8 +485,10 @@ function show(nodes, { moveFocus }) {
     const selector = `[data-key="${CSS.escape(key)}"]`
     const again = screen.querySelector(selector) ?? pageSlot.querySelector(selector)
     // a button that redraws itself away (Show all) hands focus to the heading, not to the page's body
-    ;(again ?? document.getElementById('title'))?.focus()
+    giveBack(again ?? document.getElementById('title'))
     placeField(again, place)
+    // whatever the focus or the field did, the page is where it was put
+    screen.scrollTop = placed
   }
 }
 
@@ -492,7 +501,7 @@ function redraw(container, nodes, fallback) {
   container.replaceChildren(...nodes.map((node) => toDom(document, node)))
   if (key === undefined) return
   const target = container.querySelector(`[data-key="${CSS.escape(key)}"]`)
-  ;(target ?? fallback())?.focus()
+  giveBack(target ?? fallback())
   placeField(target, place)
 }
 
@@ -629,7 +638,7 @@ narrow.addEventListener('change', () => {
   setLists(false)
   const lost =
     document.activeElement === document.body || sideLists.contains(document.activeElement)
-  if (narrow.matches && lost && sideLists.contains(lastFocused)) listsToggle.focus()
+  if (narrow.matches && lost && sideLists.contains(lastFocused)) giveBack(listsToggle)
 })
 
 let owlDrawn = ''
@@ -1798,8 +1807,7 @@ function paintAsk({ fromBottom = null } = {}) {
     else if (before.atBottom) screen.scrollTop = screen.scrollHeight
   }
   // a control that went away (Cancel, when the answer came) gives its focus to the input
-  if (focusedKey !== undefined && !panelNow.contains(document.activeElement))
-    (input ?? log)?.focus()
+  if (focusedKey !== undefined && !panelNow.contains(document.activeElement)) giveBack(input ?? log)
 }
 
 /** Reads the conversation; an error stops the poll until Retry. */

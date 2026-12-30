@@ -1987,10 +1987,14 @@ flow('a redraw keeps your place', async ({ page }, step) => {
       // few repositories have notes: only a low window makes that page scroll
       await page.viewport(1280, heading === 'Memory' ? 360 : 600)
       await go(page, hash, title(heading))
-      // the list the owner left open is not always this one
+      // the list the owner left open is not always this one; what was clicked keeps the focus, far above the end
       if (heading === 'Home') await page.click('button[data-list="today"]')
-      for (const at of [main, menu]) {
-        await page.eval(`${at} = 90`)
+      if (heading === 'Activity') await page.click('button[data-chip="kind:all"]')
+      for (const [at, to] of [
+        [main, '1e6'],
+        [menu, '90'],
+      ] as const) {
+        await page.eval(`${at} = ${to}`)
         const before = await page.eval<number>(at)
         assert.ok(before > 20, `it scrolls: ${before}`)
         await later()
@@ -2005,7 +2009,10 @@ flow('a redraw keeps your place', async ({ page }, step) => {
     ] as const) {
       await page.viewport(1280, 600)
       await go(page, hash, title(heading))
-      await page.click(chip)
+      await page.eval(`${main} = 120`)
+      assert.ok((await page.eval<number>(main)) > 20, `${heading} scrolls`)
+      // by script: a real click would first bring the chip back into view
+      await page.eval(`document.querySelector(${JSON.stringify(`#screen ${chip}`)}).click()`)
       await sleep(200)
       assert.ok(
         await page.eval<boolean>(

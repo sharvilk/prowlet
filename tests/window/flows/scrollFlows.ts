@@ -78,10 +78,35 @@ async function show(page: Page, to: string): Promise<void> {
 }
 
 const OPEN_FOLDS = `document.querySelectorAll('#screen details').forEach((d) => { if (!d.querySelector('.menu-pop')) d.open = true }), true`
-const click = (page: Page, selector: string): Promise<boolean> =>
-  page.eval<boolean>(
-    `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.click(); return true })()`,
+/** Clicks by script, which needs no room on screen; a click that finds nothing fails the step. */
+const click = async (page: Page, selector: string): Promise<void> => {
+  const found = await page.eval<boolean>(
+    `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e?.click(); return !!e })()`,
   )
+  assert.ok(found, `nothing to click: ${selector}`)
+}
+
+/** Screens a reader stays on, and on each the tab, chip or fold that is clicked and so holds the focus. */
+const LIVE: [name: string, hash: string, clicks: string[]][] = [
+  [
+    'Home',
+    '#/',
+    [
+      'button[data-key="list-today"]',
+      'button[data-key="list-needs"]',
+      'button[data-key="group-majors"]',
+    ],
+  ],
+  ['Activity', '#/activity', ['button[data-chip="kind:reviews"]', 'button[data-chip="kind:all"]']],
+  ['Needs you', '#/needs-you', ['button[data-chip="group:all"]']],
+  ['the drafts list', '#/needs-you/drafts', ['button[data-chip="repo:"]']],
+  ['the backlog', '#/backlog', ['button[data-chip="repo:"]']],
+  [
+    'a long pull request',
+    pull(SCROLL_PULLS.asked),
+    ['[role=tab][data-tab="detail"]', '[data-section] > summary'],
+  ],
+]
 
 type State = {
   name: string
@@ -107,12 +132,16 @@ export const SCROLL_STATES: State[] = [
   at('home, needs you with the groups open', '#/', async (page) => {
     await click(page, '#screen [data-key="list-needs"]')
     await sleep(200)
-    await page.eval(
-      `document.querySelectorAll('#screen button[aria-expanded="false"]').forEach((b) => b.click()), true`,
+    const opened = await page.eval<number>(
+      `[...document.querySelectorAll('#screen button[aria-expanded="false"]')].map((b) => b.click()).length`,
     )
+    assert.ok(opened > 0, 'no group to open')
   }),
-  at('home, commented', '#/', async (page) => {
-    await click(page, '#screen [data-key="list-commented"]')
+  at('home, approved', '#/', async (page) => {
+    await click(page, '#screen [data-key="list-approved"]')
+  }),
+  at('home, no findings', '#/', async (page) => {
+    await click(page, '#screen [data-key="list-none"]')
   }),
   at('needs you', '#/needs-you'),
   at('drafts', '#/needs-you/drafts'),
@@ -279,18 +308,71 @@ export function scrollFlows(flow: Register): void {
         assert.ok(stayed.size >= 6, `side columns that stayed in view: ${[...stayed].join(', ')}`)
       })
       await step('a live update moves neither the page nor the side column', async () => {
-        await page.viewport(1440, 900)
-        await show(page, pull(SCROLL_PULLS.asked))
+        let ahead = 0
+        let rows = 0
+        /** Makes the page read and draw again, and waits until it has. */
+        const redrawn = async (change: () => Promise<void> | void): Promise<void> => {
+          await page.eval(`document.querySelector('#screen > *').dataset.drawnBefore = 'yes'`)
+          await change()
+          await page.eval(`document.dispatchEvent(new Event('visibilitychange'))`)
+          await page.waitFor(
+            `!!document.querySelector('#screen > *') && !document.querySelector('[data-drawn-before]')`,
+            'the screen to be drawn again',
+          )
+          await sleep(100)
+        }
+        const minute = async (): Promise<void> => {
+          ahead += 60_000
+          await page.eval(`(() => {
+            const real = Date.now.real ?? Date.now
+            Date.now = Object.assign(() => real() + ${ahead}, { real })
+          })()`)
+        }
+        const row = (repo: string, number: number): void => {
+          rows += 1
+          full.store.addEvent(
+            {
+              kind: 'review_done',
+              repo,
+              number,
+              headSha: 'a'.repeat(40),
+              detail: `review done: row ${rows} added while the page is read`,
+            },
+            Date.now(),
+          )
+        }
         const where = `(() => {
           const main = document.getElementById('screen')
-          return [main.scrollTop, Math.round(main.querySelector('.column-side').getBoundingClientRect().top)]
+          const side = main.querySelector('.column-side')
+          return [Math.round(main.scrollTop), side ? Math.round(side.getBoundingClientRect().top) : 0]
         })()`
-        await page.eval(`document.getElementById('screen').scrollTop = 900`)
-        await sleep(100)
-        const before = await page.eval<number[]>(where)
-        await page.click('#refresh')
-        await sleep(600)
-        assert.deepEqual(await page.eval<number[]>(where), before)
+        const moved: string[] = []
+        for (const [name, hash, clicks] of LIVE) {
+          await page.viewport(1280, 600)
+          await show(page, hash)
+          for (const selector of clicks) {
+            await page.click(`#screen ${selector}`)
+            await sleep(200)
+            for (const place of ['top', 'middle', 'end']) {
+              const to = { top: '0', middle: 'm.scrollHeight / 3', end: 'm.scrollHeight' }[place]
+              await page.eval(`((m) => { m.scrollTop = ${to} })(document.getElementById('screen'))`)
+              await sleep(100)
+              // the minute changes on every screen; a new row of history is news to some of them only
+              const changes: [string, () => Promise<void> | void][] = [['minute', minute]]
+              if (hash === '#/activity' || hash === '#/' || hash === pull(SCROLL_PULLS.asked))
+                changes.push(['new row', () => row('acme/api', 1001)])
+              for (const [what, change] of changes) {
+                const before = await page.eval<number[]>(where)
+                await redrawn(change)
+                const after = await page.eval<number[]>(where)
+                if (after[0] !== before[0] || after[1] !== before[1])
+                  moved.push(`${name}, ${selector}, ${place}, ${what}: ${before} -> ${after}`)
+              }
+            }
+          }
+        }
+        if (moved.length > 0) console.log(moved.map((m) => `      ${m}`).join('\n'))
+        assert.equal(moved.length, 0, `${moved.length} moves, the first: ${moved[0]}`)
       })
     } finally {
       // the session cookie is one for every port: sign in to the flows' own server again
