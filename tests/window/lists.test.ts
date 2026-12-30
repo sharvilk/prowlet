@@ -1544,3 +1544,165 @@ describe('the Changes asked list', () => {
     assert.doesNotMatch(words(view), /Changes asked/)
   })
 })
+
+describe('the figures over a list', () => {
+  const cells = (view: Node[]): string[] => byClass(view, 'strip-cell').map(textOf)
+  const route = (list: string) => render.parseRoute(`#/posted/${list}`)
+  const finished = (list: string, rows: unknown[], over: Record<string, unknown> = {}) =>
+    lists.finishedView(finDoc(rows, over), NOW, lists.newListsUi(null), route(list))
+  const at = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
+  /** The same pull request, listed again by an older review of it. */
+  const older = (id: number, of: number, over: Record<string, unknown> = {}) =>
+    fin(id, { number: 200 + of, ...over })
+
+  it('counts what waits on Needs you, and dashes the longest wait when nothing does', () => {
+    assert.deepEqual(cells(lists.needsYouView(needsDoc(), NOW)), [
+      'Needs you4waiting now',
+      'Drafts ready3written, for you to post or drop',
+      'Your call1left to you, nothing posted',
+      'Waiting longest4 hsince PRowlet left it to you',
+    ])
+    const none = needsDoc({ total: 0, drafts: 0, yourCall: 0, groups: [], repos: [], rows: [] })
+    assert.deepEqual(
+      cells(lists.needsYouView(none, NOW)).map((words) => words.slice(0, words.indexOf(' ') + 3)),
+      cells(lists.needsYouView(needsDoc(), NOW)).map((words) =>
+        words.slice(0, words.indexOf(' ') + 3),
+      ),
+      'the same four figures, in the same order',
+    )
+    assert.match(cells(lists.needsYouView(none, NOW))[0] ?? '', /^Needs you0/)
+    assert.match(cells(lists.needsYouView(none, NOW))[3] ?? '', /^Waiting longest–/)
+  })
+
+  it("counts a group's page, with rows and with none", () => {
+    assert.deepEqual(cells(lists.groupPageView(pageDoc(), NOW)), [
+      'In this group3waiting on you now',
+      'Repositories2they are in',
+      'Authors1who asked',
+      'Waiting longest3 hsince PRowlet left it to you',
+    ])
+    const none = lists.groupPageView(pageDoc({ total: 0, rows: [], repos: [] }), NOW)
+    assert.deepEqual(cells(none), [
+      'In this group0waiting on you now',
+      'Repositories0they are in',
+      'Authors0who asked',
+      'Waiting longest–since PRowlet left it to you',
+    ])
+  })
+
+  it('counts each commented pull request once, by its newest review', () => {
+    const rows = [
+      fin(1, { since: at('merged') }),
+      // not looked at again since: open, and its major is still to fix
+      fin(2, { since: null, counts: { major: 1 } }),
+      fin(3, { since: at('approved after the fix') }),
+      fin(4, { since: at('closed') }),
+      fin(5, { since: at('no change'), counts: { minor: 3 } }),
+      older(6, 1, { since: at('no change') }),
+      older(7, 2, { since: null }),
+    ]
+    assert.deepEqual(cells(finished('comments', rows)), [
+      'Still open2not seen merged or closed',
+      'Merged1since the comments',
+      'Approved since1after the author fixed it',
+      'To fix first1open with a blocker or a major',
+    ])
+    assert.deepEqual(byClass(finished('comments', []), 'strip-value').map(textOf), [
+      '0',
+      '0',
+      '0',
+      '0',
+    ])
+  })
+
+  it('counts the requests for changes once per pull request, its findings too', () => {
+    const stands = { stands: true, label: 'Request stands', detail: 'x', head: 'a', at: ago(MIN) }
+    const back = { ...stands, stands: false }
+    const rows = [
+      fin(1, { request: stands, counts: { blocker: 1 } }),
+      fin(2, { request: back, counts: { major: 2 }, since: at('merged') }),
+      older(3, 1, { request: stands, counts: { blocker: 1, major: 4 } }),
+    ]
+    assert.deepEqual(cells(finished('requested', rows)), [
+      'Still asked1the request stands',
+      'Merged1since the request',
+      'Taken back1fixed, or no longer needed',
+      'To fix first3blockers and majors found',
+    ])
+    assert.deepEqual(byClass(finished('requested', []), 'strip-value').map(textOf), [
+      '0',
+      '0',
+      '0',
+      '0',
+    ])
+  })
+
+  it('has Approved figures of zero when nothing was approved', () => {
+    const view = finished('approved', [], {
+      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
+    })
+    assert.deepEqual(byClass(view, 'strip-value').map(textOf), ['0', '0', '0', '0'])
+  })
+
+  for (const list of ['no-findings', 'failed']) {
+    it(`counts the reviews, pull requests and cost of ${list}, a pull request reviewed twice once`, () => {
+      const rows = [fin(1, { costUsd: 1 }), older(2, 1, { costUsd: 0.5 })]
+      assert.deepEqual(cells(finished(list, rows)), [
+        'Reviews2in the last 24 hours',
+        'Pull requests1one reviewed twice counts once',
+        'Repositories1they are in',
+        'Used$1.50at API prices, not a bill',
+      ])
+      assert.deepEqual(byClass(finished(list, []), 'strip-value').map(textOf), [
+        '0',
+        '0',
+        '0',
+        '$0.00',
+      ])
+    })
+  }
+
+  it('puts a plus on a cost that is only part of it, and says why', () => {
+    const used = (rows: unknown[], over: Record<string, unknown> = {}) => {
+      const cell = byClass(finished('failed', rows, over), 'strip-cell')[3] as Node
+      return [textOf(cell), cell.attrs['title'] ?? null]
+    }
+    const unreported = 'At least this much: Claude did not report the cost of every step.'
+    assert.deepEqual(used([fin(1, { costUsd: 1, costPartial: true })]), [
+      'Used$1.00+at API prices, not a bill',
+      unreported,
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: 1 }), fin(2, { costUsd: null })]), [
+      'Used$1.00+at API prices, not a bill',
+      unreported,
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: 1 })], { total: 300, truncated: true }), [
+      'Used$1.00+at API prices, not a bill',
+      'At least this much: only the listed reviews are counted.',
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: null })]), ['Used–no cost was reported', null])
+    assert.deepEqual(used([fin(1, { costUsd: 1 })]), ['Used$1.00at API prices, not a bill', null])
+  })
+
+  it('shows a tab for a rare result only while it holds something or is on show', () => {
+    const tabs = (list: string, count: number) =>
+      byClass(
+        finished(list, [], {
+          outcomes: {
+            commented: 0,
+            approved: 0,
+            requested: count,
+            noFindings: count,
+            failed: count,
+          },
+        }),
+        'ftab',
+      ).map((t) => t.attrs['href'])
+    const steady = ['#/posted/comments', '#/posted/approved']
+    const rare = ['#/posted/requested', '#/posted/no-findings', '#/posted/failed']
+    assert.deepEqual(tabs('comments', 0), steady)
+    assert.deepEqual(tabs('comments', 1), [...steady, ...rare])
+    for (const list of ['requested', 'no-findings', 'failed'])
+      assert.deepEqual(tabs(list, 0), [...steady, `#/posted/${list}`], list)
+  })
+})

@@ -1403,3 +1403,49 @@ describe('Home with several reviews at once', () => {
     assert.match(words([render.kpiStrip(data(undefined), NOW)]), /one at a time/)
   })
 })
+
+describe('the tabs that stand only while their list is full', () => {
+  const tabs = (count: number, list = 'today') => {
+    const data = inbox(
+      { own: Array.from({ length: count }, (_, i) => finished(i + 1, 'own_review')) },
+      {
+        outcomes24h: {
+          commented: 0,
+          approved: 0,
+          requested: count,
+          noFindings: count,
+          failed: count,
+        },
+      },
+    )
+    return flat(render.homeView(data, NOW, { list, open: null }))
+      .filter((n) => typeof n.attrs['data-list'] === 'string')
+      .map((n) => n.attrs['data-list'])
+  }
+  const steady = ['today', 'needs', 'changes', 'approved']
+
+  it('keeps Today, Needs you, Commented and Approved, and draws the rest with something in it', () => {
+    assert.deepEqual(tabs(0), steady)
+    assert.deepEqual(tabs(1), [
+      'today',
+      'needs',
+      'changes',
+      'requested',
+      'approved',
+      'none',
+      'failed',
+      'own',
+    ])
+  })
+
+  it('keeps the tab of the list on show when its last row has left', () => {
+    for (const list of ['requested', 'none', 'failed'])
+      assert.deepEqual(
+        tabs(0, list).filter((name) => name !== list),
+        steady,
+        list,
+      )
+    for (const list of ['requested', 'none', 'failed']) assert.ok(tabs(0, list).includes(list))
+    assert.equal(tabs(0, 'own').includes('own'), false, 'Your own has no rows to come back to')
+  })
+})

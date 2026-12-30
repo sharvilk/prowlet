@@ -3794,3 +3794,99 @@ describe('a name copied by hand', () => {
     assert.equal(render.copiedText('Add retry\n2 h', []), 'Add retry\n2 h')
   })
 })
+
+describe('the sidebar rows that stand only while their list is full', () => {
+  /** An inbox in which each of the rows that come and go has `count` of its own. */
+  const data = (count: 0 | 1) => {
+    const waiting =
+      count === 0
+        ? []
+        : [
+            item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
+            item({ id: 2, number: 8, kind: 'needs_you', counts: null }),
+          ]
+    return inbox({
+      needsYou: waiting,
+      home: {
+        outcomes24h: {
+          commented: 0,
+          approved: 0,
+          requested: count,
+          noFindings: count,
+          failed: count,
+        },
+      },
+    })
+  }
+  const keys = (count: 0 | 1, hash = ''): unknown[] =>
+    build(render.sidebarView(data(count), hash))
+      .elements.filter((e) => e.name === 'a')
+      .map((e) => e.attrs['data-key'])
+      .filter((key) => !String(key).startsWith('side-repo-'))
+  const steady = ['side-needs', 'side-backlog', 'side-changes', 'side-approved']
+  const passing: [string, string][] = [
+    ['side-drafts', '#/needs-you/drafts'],
+    ['side-blockers', '#/needs-you/blockers'],
+    ['side-call', '#/needs-you/your-call'],
+    ['side-requested', '#/posted/requested'],
+    ['side-none', '#/posted/no-findings'],
+    ['side-failed', '#/posted/failed'],
+  ]
+
+  it('has four rows that always stand, and the others only with something in them', () => {
+    assert.deepEqual(keys(0), steady)
+    assert.deepEqual(keys(1), [
+      'side-needs',
+      'side-drafts',
+      'side-blockers',
+      'side-call',
+      'side-backlog',
+      'side-changes',
+      'side-approved',
+      'side-requested',
+      'side-none',
+      'side-failed',
+    ])
+  })
+
+  it('keeps the row of the list on show when nothing is in it', () => {
+    for (const [key, hash] of passing) {
+      const shown = keys(0, hash)
+      assert.deepEqual(
+        shown.filter((k) => k !== key),
+        steady,
+        key,
+      )
+      assert.ok(shown.includes(key), key)
+    }
+  })
+
+  it('lists a repository only with something waiting or finished, or while it is the one on show', () => {
+    const view = (hash: string): unknown[] =>
+      build(
+        render.sidebarView(
+          inbox({ home: { repos: [{ repo: 'acme/quiet', waiting: 0, finished: 0 }] } }),
+          hash,
+        ),
+      )
+        .elements.map((e) => e.attrs['data-key'])
+        .filter((key) => String(key).startsWith('side-repo-'))
+    assert.deepEqual(view(''), [])
+    assert.deepEqual(view('#/needs-you/repo/acme/quiet'), ['side-repo-acme/quiet'])
+  })
+})
+
+describe('the addresses of the lists that are gone', () => {
+  for (const old of ['#/people', '#/bots', '#/next/people', '#/next/bots']) {
+    it(`opens Needs you for ${old}, and marks its row`, () => {
+      assert.deepEqual(render.parseRoute(old), render.parseRoute('#/needs-you'))
+      const current = build(render.sidebarView(inbox(), old)).elements.filter(
+        (e) => e.attrs['aria-current'] === 'page',
+      )
+      assert.deepEqual(
+        current.map((e) => e.attrs['data-key']),
+        ['side-needs'],
+      )
+    })
+  }
+})

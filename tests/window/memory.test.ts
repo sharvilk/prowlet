@@ -183,6 +183,33 @@ describe('the list of repositories', () => {
   })
 })
 
+describe('the figures over the repositories', () => {
+  const cells = (repositories: unknown[]): string[] =>
+    flat(screen.memoryIndexView({ repositories, problem: null }))
+      .filter((n) => n.attrs['class'] === 'strip-cell')
+      .map((n) => said([n]).replaceAll('|', ''))
+
+  it('counts the notes and what they set aside, over the repositories that can be read', () => {
+    const repositories = [
+      { repository: 'acme/api', notes: 2, setAside: 3 },
+      { repository: 'acme/web', notes: 0 },
+      { repository: 'acme/old', notes: null },
+    ]
+    assert.deepEqual(cells(repositories), [
+      'Notes2kept for your repositories',
+      'With notes1repositories that have one',
+      'Repositories3listed here',
+      'Findings set aside3by the notes kept now',
+    ])
+    assert.deepEqual(cells([]), [
+      'Notes0kept for your repositories',
+      'With notes0repositories that have one',
+      'Repositories0listed here',
+      'Findings set aside0by the notes kept now',
+    ])
+  })
+})
+
 describe("one repository's notes", () => {
   it('shows each note with its id, text, source, time, use and what it may set aside', () => {
     const view = screen.memoryRepoView(

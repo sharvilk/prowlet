@@ -208,6 +208,23 @@ describe('Activity', () => {
     assert.equal(time.attrs['datetime'], '2026-12-07T20:00:00.000Z')
   })
 
+  it('has four figures: the newest entry, the reviews finished, and what was held or failed', () => {
+    const cells = (activity: unknown[]) =>
+      byClass(screens.activityView(activityDoc({ activity }), NOW), 'strip-cell').map(textOf)
+    assert.deepEqual(cells(history), [
+      'Newest entry1 mago',
+      'Reviews finished1in the newest 8 entries',
+      'Held up1waited for something',
+      'Failed1did not work',
+    ])
+    assert.deepEqual(cells([]), [
+      'Newest entry–nothing yet',
+      'Reviews finished0in the newest 0 entries',
+      'Held up0waited for something',
+      'Failed0did not work',
+    ])
+  })
+
   it('says what an empty, a filtered-out and a cut list are', () => {
     assert.ok(
       said(screens.activityView(activityDoc({ activity: [] }), NOW)).includes(
