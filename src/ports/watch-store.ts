@@ -23,7 +23,12 @@ import type {
   TurnState,
 } from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
-import { droppedSentence, INTERRUPTED_GIVE_UP, INTERRUPTED_REASON } from '../core/history.js'
+import {
+  droppedSentence,
+  INTERRUPTED_GIVE_UP,
+  INTERRUPTED_REASON,
+  wasInterrupted,
+} from '../core/history.js'
 import type { ReviewVerdict } from '../core/publication-types.js'
 import { MODEL_NAME_MAX, byPassName } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
@@ -3457,12 +3462,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                AND COALESCE((SELECT json_extract(value, '$.at') FROM kv WHERE key = 'lastReview' AND json_valid(value)), -1)
                    > COALESCE(last_failed_at, 0))) THEN 1 ELSE 0 END,
              gave_back = gave_back + ?,
+             failure = CASE WHEN ? = 1 AND failure LIKE '${INTERRUPTED_REASON}:%' THEN NULL ELSE failure END,
              updated_at = ?
            WHERE id = ? AND state = 'reviewing'`,
           give,
           now,
           give,
           limit?.seatSpent === true ? 1 : 0,
+          give,
           give,
           now,
           id,
@@ -4020,7 +4027,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
-    releaseInterrupted(now, dayOf, keep = [], gaveUp) {
+    releaseInterrupted(now, dayOf, keep = [], gaveUp, giveUp = true) {
       for (const id of keep) {
         if (!Number.isSafeInteger(id)) throw new StoreError('a kept job id must be an integer')
       }
@@ -4042,15 +4049,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           `SELECT * FROM jobs WHERE state = 'reviewing'${except} ORDER BY id`,
         )) {
           const job = toJob(row)
-          const before = job.failure?.startsWith(`${INTERRUPTED_REASON}:`)
-            ? Number(job.failure.slice(INTERRUPTED_REASON.length + 1))
+          const before = wasInterrupted(job.failure)
+            ? Number(job.failure?.slice(INTERRUPTED_REASON.length + 1))
             : 0
-          const times = (Number.isSafeInteger(before) && before > 0 ? before : 0) + 1
+          const times = (Number.isSafeInteger(before) && before > 0 ? before : 0) + (giveUp ? 1 : 0)
           const given = times >= INTERRUPTED_GIVE_UP
           run(
             'UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ?',
             given ? 'failed' : 'queued',
-            given ? INTERRUPTED_REASON : `${INTERRUPTED_REASON}:${times}`,
+            given
+              ? INTERRUPTED_REASON
+              : times === 0
+                ? job.failure
+                : `${INTERRUPTED_REASON}:${times}`,
             now,
             job.id,
           )

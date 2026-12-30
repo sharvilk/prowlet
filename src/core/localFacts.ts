@@ -43,7 +43,7 @@ export const NO_FACTS: LocalFacts = {
 /** How many accounts' addresses are remembered, the newest: an account switched away from is still the owner's. */
 const EMAILS_KEPT = 4
 
-const EMAIL = /^[^\s@<>"'`]{1,64}@[^\s@<>"'`]{1,255}$/
+const EMAIL = /^[^\s@<>"`]{1,64}@[^\s@<>"'`]{1,255}$/
 
 /** macOS keeps the temporary folder `T` beside others of the same account (`C`, `0`): the folder above them all. */
 const ownTemp = (path: string): string =>
@@ -120,22 +120,30 @@ function spelledName(text: string): string {
   return `(?:${forms.join('|')})`
 }
 
-// `@` and `.` as an entity or percent sign can write them.
+// `@`, `.` and `'` as an entity, a percent sign or an escape of a string can write them.
 const EMAIL_MARKS: Readonly<Record<string, string>> = {
-  '@': String.raw`(?:\\{0,2}@|%40|&#0{0,4}64;|&#x0{0,4}40;|&commat;)`,
-  '.': String.raw`(?:\\{0,2}\.|%2e|&#0{0,4}46;|&#x0{0,4}2e;|&period;)`,
+  '@': String.raw`(?:\\{0,2}@|%40|&#0{0,4}64;|&#x0{0,4}40;|&commat;|\\u0040|\\x40)`,
+  '.': String.raw`(?:\\{0,2}\.|%2e|&#0{0,4}46;|&#x0{0,4}2e;|&period;|\\u002e|\\x2e)`,
+  "'": String.raw`(?:\\{0,2}'|’|%27|&#0{0,4}39;|&#x0{0,4}27;|&apos;|\\u0027|\\x27)`,
 }
 
 /**
- * An address, in any letter case. A longer address that only holds it (`x` before it, `.au` after it) is
- * somebody else's and stays.
+ * An address, in any letter case, also with a `+tag`, which reaches the same person. A longer address that only holds it
+ * (`x` before it, `.au` after it) is somebody else's and stays. An address spelled out in words (`riley (at) example`)
+ * is not looked for: there is no end of such spellings.
  */
 function emailShapes(email: string): Shape[] {
+  const tag = String.raw`(?:(?:\+|%2b)[\w.+-]{1,64})?`
+  const write = (text: string): string =>
+    [...text].map((c) => EMAIL_MARKS[c] ?? spelled(c)).join('')
   const written = [...new Set([email.normalize('NFC'), email.normalize('NFD')])]
-    .map((form) => [...form].map((c) => EMAIL_MARKS[c] ?? spelled(c)).join(''))
+    .map((form) => {
+      const at = form.lastIndexOf('@')
+      return `${write(form.slice(0, at))}${tag}${write(form.slice(at))}`
+    })
     .join('|')
-  // a percent escape or an escaped line break before it ends in a letter or digit and is no part of an address
-  const before = String.raw`(?:(?<![A-Za-z0-9._+-])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt]))`
+  // an escape before it ends in a letter or digit and is no part of an address; macOS names a synced folder after one
+  const before = String.raw`(?:(?<![A-Za-z0-9._+-])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=(?:GoogleDrive|OneDrive|Dropbox)-))`
   const after = String.raw`(?![A-Za-z0-9-]|\.[A-Za-z0-9])`
   return [shape('account-email', `${before}(?:${written})${after}`, 'gi')]
 }

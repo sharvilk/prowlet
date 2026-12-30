@@ -521,6 +521,12 @@ describe("the Claude account's e-mail address", () => {
     'riley%2Estone%40example%2ecom',
     'riley\\.stone\\@example\\.com',
     'mailto%3Ariley.stone@example.com',
+    '\\u003criley.stone@example.com\\u003e',
+    'riley.stone\\u0040example.com',
+    'riley.stone\\x40example\\u002ecom',
+    'riley.stone+ci%40example.com',
+    'Riley.Stone+news.2026@example.com',
+    'GoogleDrive-riley.stone@example.com',
   ]
   const WITH = factsOf({ accountEmail: OWNER })
   afterEach(() => useThisComputer(NO_FACTS))
@@ -538,6 +544,20 @@ describe("the Claude account's e-mail address", () => {
     }
   })
 
+  it('knows an address with an apostrophe, however that is written', () => {
+    const with_ = factsOf({ accountEmail: "o'brien@example.com" })
+    for (const written of [
+      "o'brien@example.com",
+      'O’Brien@example.com',
+      'o&#39;brien@example.com',
+      'o\\u0027brien@example.com',
+      'o%27brien%40example.com',
+    ]) {
+      const { text } = withoutLocalFacts(`to ${written}.`, with_)
+      assert.equal(text, 'to REDACTED-account-email.', written)
+    }
+  })
+
   it('leaves 500 ordinary texts with other addresses exactly as they are', () => {
     const others = [
       'dev@example.com',
@@ -547,7 +567,8 @@ describe("the Claude account's e-mail address", () => {
       'riley.stone@example.community',
       'riley.stone@other.org',
       'riley@example.com',
-      'riley.stone+ci%40example.com',
+      'riley+stone@example.com',
+      'x-riley.stone@example.com',
       'bot&#64;example.com',
       'git@github.com:example/shop.git',
     ]

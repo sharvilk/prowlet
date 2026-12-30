@@ -1,6 +1,7 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { NEW_HEAD_WAIT_MS } from '../../src/core/prStateReader.js'
 import { NO_FACTS, thisComputer, useThisComputer } from '../../src/core/localFacts.js'
 import { LOOK_TIMEOUT_MS } from '../../src/core/seatLook.js'
 import { failureSentence } from '../../src/core/history.js'
@@ -521,6 +522,34 @@ describe('prowlet start', () => {
     useThisComputer(NO_FACTS)
   })
 
+  it('asks again before writing when the first answer failed, and only then', async () => {
+    for (const [first, times] of [
+      ['oops', 2],
+      [JSON.stringify({ loggedIn: false }), 1],
+    ] as const) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      useThisComputer(NO_FACTS)
+      const r = rig()
+      enqueue(1)
+      let asked = 0
+      r.setup.programs.find = (name) => Promise.resolve(`/bin/${name}`)
+      r.state.program = () =>
+        answered({
+          stdout:
+            ++asked === 1
+              ? first
+              : JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'o@example.com' }),
+        })
+      r.state.reviewer = () => Promise.resolve(ok(0))
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.equal(asked, times)
+      assert.deepEqual(thisComputer().emails, times === 2 ? ['o@example.com'] : [])
+    }
+    useThisComputer(NO_FACTS)
+  })
+
   const answered = (over: Partial<Awaited<ReturnType<ProcessPort['run']>>>) =>
     Promise.resolve({
       exit: { code: 0, signal: null },
@@ -554,7 +583,8 @@ describe('prowlet start', () => {
       await r.run('start')
       assert.deepEqual(r.reviewed, ['acme/api#1'])
       assert.equal(store.listJobs(['done']).length, 1)
-      assert.deepEqual(limits, found ? [LOOK_TIMEOUT_MS] : [])
+      // once before the review, and once more before anything is written
+      assert.deepEqual(limits, found ? [LOOK_TIMEOUT_MS, LOOK_TIMEOUT_MS] : [])
       assert.deepEqual(thisComputer().emails, [])
     })
   }
@@ -880,6 +910,14 @@ describe('prowlet start', () => {
           : [],
       )
     }
+  })
+
+  it('touches the state folder in no dry start', async () => {
+    const r = rig()
+    r.state.tightened = true
+    stopOnSleep(r, 2)
+    const { out } = await r.run('start', '--dry')
+    assert.ok(!out.includes('state folder'), out)
   })
 
   it('a crashed review does not count against the day: the cap is given back at boot', async () => {
@@ -5486,26 +5524,46 @@ describe('approval through the real run loop', () => {
   })
 
   // the base branch has a check run, the pushed head has none yet
-  it('holds the approval of a head no check has reported on, and gives it once ten minutes have passed with none', async () => {
-    const { r } = setup()
-    r.gh.on(
-      '/repos/acme/api/commits/main/check-runs',
-      json(200, {
-        total_count: 1,
-        check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }],
-      }),
-    )
-    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
-    await r.run('run', '--once')
-    assert.deepEqual(r.writerDouble.approved(), [])
-    assert.deepEqual(kinds(), ['posted'])
-    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
-    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
-    r.clock.set(r.clock.now() + 11 * MIN)
-    stopOnSleep(r, 1)
-    await r.run('start')
-    assert.equal(r.writerDouble.approved().length, 1)
-    assert.equal(r.reviewed.length, 1)
+  describe('a head no check has reported on, on a base branch that has checks', () => {
+    const withChecks = () => {
+      const { r } = setup()
+      r.gh.on(
+        '/repos/acme/api/commits/main/check-runs',
+        json(200, {
+          total_count: 1,
+          check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }],
+        }),
+      )
+      return r
+    }
+
+    it('is approved after one more look, and nothing says that a check is running', async () => {
+      const r = withChecks()
+      // without the wait a first review has by itself, which is longer
+      r.state.config = `${APPROVE_CONFIG}first_review_wait_minutes = 0\n`
+      const { createdAt } = store.listJobs()[0]!
+      r.clock.set(createdAt + MIN)
+      await r.run('run', '--once')
+      assert.deepEqual(
+        r.state.sleeps.filter((ms) => ms > MIN),
+        [NEW_HEAD_WAIT_MS - MIN],
+      )
+      assert.equal(r.writerDouble.approved().length, 1)
+      assert.deepEqual(kinds(), ['approved'])
+      assert.doesNotMatch(JSON.stringify(r.writerDouble.calls), /checks are still running/)
+      assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
+    })
+
+    it('is approved at once when it was queued hours ago', async () => {
+      const r = withChecks()
+      r.clock.set(store.listJobs()[0]!.createdAt + 180 * MIN)
+      await r.run('run', '--once')
+      assert.deepEqual(
+        r.state.sleeps.filter((ms) => ms > MIN),
+        [],
+      )
+      assert.deepEqual(kinds(), ['approved'])
+    })
   })
 
   it('a stop during the last look before an approval: no record, nothing sent, the job is queued; the next run approves it once', async () => {
@@ -6703,6 +6761,37 @@ describe('the chat worker inside prowlet start', () => {
       json(200, { total_count: 0, check_runs: [], statuses: [] }),
     )
   }
+
+  it('reads who is signed in to claude before it answers a question too', async () => {
+    useThisComputer(NO_FACTS)
+    const r = rig()
+    routes(r)
+    store.saveReviewRecord(askRecord())
+    const a = askRig({ replies: [stream(answerText('It stops after three tries.'))] })
+    r.state.askIo = async () => ioOf(a)
+    r.setup.programs.find = (name) => Promise.resolve(`/bin/${name}`)
+    r.state.program = () =>
+      Promise.resolve({
+        exit: { code: 0, signal: null },
+        stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'o@example.com' }),
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        killed: false,
+        truncated: false,
+      })
+    const hand = handDeadlines()
+    r.state.deadlines = hand.sleeper
+    r.state.onSleep = async (call) => {
+      if (call !== 1) return
+      store.enqueueTurn(question())
+      await until(hand, () => turnRow()?.state === 'answered', 'the answer')
+      r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.deepEqual(thisComputer().emails, ['o@example.com'])
+    useThisComputer(NO_FACTS)
+  })
 
   it('answers a question while a review is still running, without waiting for the review', async () => {
     const r = rig()

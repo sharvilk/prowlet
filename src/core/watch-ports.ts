@@ -1116,15 +1116,16 @@ export type WatchStore = NotificationStore & {
    * another review of that day its count (never below 0). A job whose id is in `keep` stays `reviewing`, and its count
    * stays on the day.
    *
-   * The count of such ends in a row is kept on the job (`failure`, `interrupted:<n>`) and a review that ends any
-   * other way clears it. The third makes the job `failed` instead (reason `interrupted`, not counted in what is
-   * returned); what `gaveUp` gives for it is written in the same transaction.
+   * The count of such ends in a row is kept on the job (`failure`, `interrupted:<n>`); a review that finishes or fails
+   * clears it. The third makes the job `failed` instead (reason `interrupted`, not counted in what is returned) unless
+   * `giveUp` is false, which counts nothing; what `gaveUp` gives for it is written in the same transaction.
    */
   releaseInterrupted(
     now: number,
     dayOf?: (claimedAt: number) => string,
     keep?: readonly number[],
     gaveUp?: (job: QueuedJob) => NewNotification | undefined,
+    giveUp?: boolean,
   ): number
   /**
    * Puts back to `queued`, with attempts at 0, the job of each pull request that finished `done` in a

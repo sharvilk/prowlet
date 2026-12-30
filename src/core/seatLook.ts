@@ -31,44 +31,60 @@ const LOOK_GRACE_MS = 2_000
 /** A sign-in by API key is not a seat that can be switched. */
 const API_KEY = /api.?key/i
 
+type Account = {
+  /** Whether `claude` said who is signed in, nobody included. */
+  answered: boolean
+  fields: Record<string, unknown> | null
+}
+
 /**
- * What `claude auth status` says of the account signed in now, or null when there is none to speak of: signed out, an
- * API key, an answer that is not the JSON expected, a run that failed, timed out or was stopped, or no `claude`. Run like
- * the sign-in check of `init` and `doctor`. The account's address becomes a fact of this computer (localFacts.ts), so
- * nothing PRowlet writes from then on holds it. It never rejects.
+ * What `claude auth status` says of the account signed in now: no fields when there is none to speak of (signed out, an
+ * API key, an answer that is not the JSON expected, a run that failed, timed out or was stopped, or no `claude`). Run
+ * like the sign-in check of `init` and `doctor`. The account's address becomes a fact of this computer (localFacts.ts),
+ * so nothing PRowlet writes from then on holds it. It never rejects.
  */
-export async function readAccount(
+async function lookAtAccount(
   ports: Pick<Ports, 'processes' | 'setup'>,
   signal: AbortSignal,
-): Promise<Record<string, unknown> | null> {
+): Promise<Account> {
+  const unread: Account = { answered: false, fields: null }
   try {
     const { claude, serviceEnv } = await checkContext(ports)
-    if (claude === undefined || signal.aborted) return null
+    if (claude === undefined || signal.aborted) return unread
     const status = await ask(ports, claude, ['auth', 'status'], serviceEnv, {
       timeoutMs: LOOK_TIMEOUT_MS,
       graceMs: LOOK_GRACE_MS,
       signal,
       group: true,
     })
-    const fields = status.ok ? parseClaudeStatus(status.stdout) : null
-    if (fields === null || fields['loggedIn'] === false) return null
-    if (API_KEY.test(String(fields['authMethod']))) return null
+    // signed out, it still answers in JSON, with an exit code of its own
+    const fields = parseClaudeStatus(status.stdout)
+    if (fields === null || (!status.ok && fields['loggedIn'] !== false)) return unread
+    if (fields['loggedIn'] === false || API_KEY.test(String(fields['authMethod']))) {
+      return { answered: true, fields: null }
+    }
     useAccountEmail(fields['email'])
-    return fields
+    return { answered: true, fields }
   } catch {
-    return null
+    return unread
   }
 }
 
+/** Reads the signed-in account's address, to be taken out of what PRowlet writes; whether `claude` answered. */
+export const rememberAccount = async (
+  ports: Pick<Ports, 'processes' | 'setup'>,
+  signal: AbortSignal,
+): Promise<boolean> => (await lookAtAccount(ports, signal)).answered
+
 /**
- * The fingerprint of the account signed in to `claude` now, or null when it cannot be told: nothing `readAccount` reads,
+ * The fingerprint of the account signed in to `claude` now, or null when it cannot be told: nothing `lookAtAccount` reads,
  * or an answer that names neither an address nor an organisation. It never rejects.
  */
 export async function readSeat(
   ports: Pick<Ports, 'processes' | 'setup' | 'fingerprint'>,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const fields = await readAccount(ports, signal)
+  const { fields } = await lookAtAccount(ports, signal)
   if (fields === null) return null
   const [email, org] = [fields['email'], fields['orgId']].map((value) =>
     typeof value === 'string' && value !== '' ? value : null,

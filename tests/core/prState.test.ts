@@ -35,6 +35,7 @@ import {
   scenario,
   status,
 } from '../fixtures/prState.js'
+import type { QueuedJob } from '../../src/core/watch-types.js'
 
 const read = (gh: ReturnType<typeof scenario>): Promise<PrState> => readPrState(gh, REPO, NUMBER)
 
@@ -730,79 +731,92 @@ describe('the notes that stop an approval', () => {
 
 // A head with nothing on it, where no check is required. `base` is what the base branch's newest commit has.
 //
-// | head has   | head seen       | base has        | checks read     | extra reads |
-// | ---------- | --------------- | --------------- | --------------- | ----------- |
-// | nothing    | under 10 min    | a check run     | pending         | 1           |
-// | nothing    | under 10 min    | a status        | pending         | 2           |
-// | nothing    | under 10 min    | unreadable      | pending         | 1           |
-// | nothing    | under 10 min    | nothing         | none_required   | 2           |
-// | nothing    | 10 min or more  | a check run     | none_required   | 0           |
-// | a check    | under 10 min    | a check run     | passing or not  | 0           |
+// | head has   | head seen       | base has        | waits | reads of the base |
+// | ---------- | --------------- | --------------- | ----- | ----------------- |
+// | nothing    | under 3 min     | a check run     | yes   | 1                 |
+// | nothing    | under 3 min     | a status        | yes   | 2                 |
+// | nothing    | under 3 min     | unreadable      | yes   | 1                 |
+// | nothing    | under 3 min     | nothing         | no    | 2                 |
+// | nothing    | 3 min or more   | a check run     | no    | 0                 |
+// | a check    | under 3 min     | a check run     | no    | 0                 |
 describe('a head no check has reported on yet', () => {
   const none = { runs: runsOf(), status: statusesOf() }
+  const passed = runsOf(run('ci', 'completed', 'success', 1))
+  const MINUTE = 60_000
   const cases = [
-    [
-      'a base with a check run',
-      0,
-      none,
-      runsOf(run('ci', 'completed', 'success', 1)),
-      statusesOf(),
-      'pending',
-      1,
-    ],
+    ['a base with a check run', MINUTE, none, passed, statusesOf(), true, 1],
     [
       'a base with a status only',
-      0,
+      MINUTE,
       none,
       runsOf(),
       statusesOf(status('ci', 'success', 1)),
-      'pending',
+      true,
       2,
     ],
-    ['a base that cannot be read', 0, none, json(500, {}), statusesOf(), 'pending', 1],
-    ['a base that never has checks', 0, none, runsOf(), statusesOf(), 'none_required', 2],
-    [
-      'a head seen ten minutes ago',
-      NEW_HEAD_WAIT_MS,
-      none,
-      runsOf(run('ci', 'completed', 'success', 1)),
-      statusesOf(),
-      'none_required',
-      0,
-    ],
+    ['a base that cannot be read', MINUTE, none, json(500, {}), statusesOf(), true, 1],
+    ['a base that never has checks', MINUTE, none, runsOf(), statusesOf(), false, 2],
+    ['a head seen three minutes ago', NEW_HEAD_WAIT_MS, none, passed, statusesOf(), false, 0],
     [
       'a head with a check',
-      0,
-      { runs: runsOf(run('ci', 'completed', 'success', 1)), status: statusesOf() },
-      runsOf(run('ci', 'completed', 'success', 1)),
+      MINUTE,
+      { runs: passed, status: statusesOf() },
+      passed,
       statusesOf(),
-      'none_required',
+      false,
       0,
     ],
   ] as const
-  for (const [name, age, head, baseRuns, baseStatus, checks, extra] of cases) {
-    it(`reads ${checks} for ${name}`, async () => {
+  for (const [name, age, head, baseRuns, baseStatus, waits, extra] of cases) {
+    it(`${waits ? 'waits and reads once more' : 'does not wait'} for ${name}`, async () => {
       const gh = scenario({ ...head, rules: ok([]), classic: notProtected })
         .on(`/repos/${REPO}/commits/main/check-runs`, baseRuns)
         .on(`/repos/${REPO}/commits/main/status`, baseStatus)
-      const state = await readPrState(gh, REPO, NUMBER, undefined, () => age)
-      assert.equal(state.checks, checks)
+      const slept: number[] = []
+      const sleep = (ms: number) => Promise.resolve(void slept.push(ms))
+      const state = await readPrState(gh, REPO, NUMBER, sleep, () => age)
+      // a second look that finds nothing still says there is nothing: never that a check is running
+      assert.equal(state.checks, 'none_required')
+      const long = slept.filter((ms) => ms > 2_000)
+      assert.deepEqual(long, waits ? [NEW_HEAD_WAIT_MS - age] : [])
       assert.equal(gh.calls.filter((c) => c.path.includes('/commits/main/')).length, extra)
     })
   }
 
-  it('counts the age from when the head was first seen, and writes nothing in a dry run', () => {
-    let stored: number | null = null
-    const store = {
-      headSeenAt: () => stored,
-      noteHeadSeen: (_r: string, _n: number, _h: string, at: number) => (stored = at),
+  it('says what the second look finds', async () => {
+    for (const [conclusion, checks] of [
+      ['failure', 'failing'],
+      [null, 'pending'],
+    ] as const) {
+      const gh = scenario({ ...none, rules: ok([]), classic: notProtected }).on(
+        `/repos/${REPO}/commits/main/check-runs`,
+        passed,
+      )
+      const sleep = (ms: number) => {
+        const now = run('ci', conclusion === null ? 'in_progress' : 'completed', conclusion, 2)
+        if (ms > 2_000) gh.on(`/repos/${REPO}/commits/${HEAD}/check-runs`, runsOf(now))
+        return Promise.resolve()
+      }
+      assert.equal((await readPrState(gh, REPO, NUMBER, sleep, () => 0)).checks, checks)
     }
-    let at = 1_000
-    assert.equal(headAgeOf(store, () => at, REPO, NUMBER, true)(HEAD), 0)
-    assert.equal(stored, null)
-    const age = headAgeOf(store, () => at, REPO, NUMBER, false)
-    assert.equal(age(HEAD), 0)
-    at += 5_000
-    assert.equal(age(HEAD), 5_000)
+  })
+
+  it('counts the age from the first sight: a pass’s look or the job queued for the head', () => {
+    const jobs = [
+      { repo: 'Acme/API', number: NUMBER, headSha: HEAD, createdAt: 4_000 },
+      { repo: REPO, number: NUMBER, headSha: 'f'.repeat(40), createdAt: 1_000 },
+      { repo: REPO, number: NUMBER + 1, headSha: HEAD, createdAt: 1_000 },
+    ].map((j) => ({ ...j, repo: j.repo === 'Acme/API' ? REPO.toUpperCase() : j.repo }))
+    const age = (seen: number | null, queued: typeof jobs): number =>
+      headAgeOf(
+        { headSeenAt: () => seen, listJobs: () => queued as unknown as QueuedJob[] },
+        () => 10_000,
+        REPO,
+        NUMBER,
+      )(HEAD)
+    assert.equal(age(null, []), 0, 'never seen before')
+    assert.equal(age(null, jobs), 6_000)
+    assert.equal(age(7_000, jobs), 6_000)
+    assert.equal(age(3_000, jobs), 7_000)
   })
 })

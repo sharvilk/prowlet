@@ -28,7 +28,7 @@ import type { NotedLens } from './lensLine.js'
 import { shapeSentence } from './bigPlan.js'
 import { REVIEW_STARTED } from './rowFigures.js'
 import { sameLogin } from './account.js'
-import { readAccount } from './seatLook.js'
+import { rememberAccount } from './seatLook.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
 import type { CommandContext } from './commands.js'
@@ -602,8 +602,10 @@ export function releaseInterruptedReviews(
     stuck,
     (job) => {
       givenUp.push(job)
-      return interruptedNotification({ ...job, jobId: job.id }, now, dry)
+      return interruptedNotification({ ...job, jobId: job.id }, now, false)
     },
+    // a dry start tells the owner nothing, so it counts nothing and gives nothing up
+    !dry,
   )
   for (const job of givenUp) {
     logEvent(state, {
@@ -1142,7 +1144,7 @@ export async function claimAndReview(
   const { standAside } = aside
   // Claude Code can put the signed-in account's address into the model's context: it is read before every review, so
   // the account in force is known to the cleaners.
-  await readAccount(context.ports, stop)
+  const accountRead = await rememberAccount(context.ports, stop)
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   // never approved, so nothing of the approval path is prepared or paid for
@@ -1164,7 +1166,7 @@ export async function claimAndReview(
         repo,
         number,
         (ms) => context.ports.sleeper.sleep(ms, stop),
-        headAgeOf(store, () => clock.now(), repo, number, dry),
+        headAgeOf(store, () => clock.now(), repo, number),
       ),
     requests: {
       enabled: repoSettings.requestChanges,
@@ -1360,6 +1362,8 @@ export async function claimAndReview(
       context.ports.approvalSwitchOverride,
     )
     const facts = decisionFacts()
+    // asked again when `claude` did not say who is signed in before the review: nothing is written before this
+    if (!accountRead) await rememberAccount(context.ports, stop)
     const step = await publishStep({
       job,
       panel: record.panel,

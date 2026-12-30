@@ -842,7 +842,7 @@ turn, and `rest()` (below) wakes it in time for the check, also while the watch 
    ended by a stop ────────────────► nothing
 ```
 
-**Another account** (`seatLook.ts`; `readAccount`, which reads the answer, also runs before every review and question
+**Another account** (`seatLook.ts`; `rememberAccount`, which reads the same answer, runs before every review and question
 so that the account's address is taken out of what is written). The service also looks at who is signed in, so a switch does not wait out the 15
 minutes. The loop kicks the look at the top of every turn and never waits for it.
 
@@ -2748,14 +2748,17 @@ up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is th
 
 **The account's address.** Claude Code can put the signed-in account's e-mail address into the model's context, and the
 prose cleaners remove links, not addresses, so it is a fact of this computer like any other. `claude auth status` is
-read before every review and every question (`readAccount` in `seatLook.ts`) and during a usage-limit wait, so a
-switched account is known before its first answer is cleaned. The `init` and `doctor` sign-in check names the address
-on the owner's own screen and does not register it there; `doctor --share` takes every address out by its shape. It is held in
-memory only, the newest four (an account switched away from is still the owner's), and is never stored or logged. It is
-taken out in any letter case, also with `@` and the dots written as an entity or percent sign, in prose, evidence,
+read before every review and every question (`rememberAccount` in `seatLook.ts`) and during a usage-limit wait, so a
+switched account is known before its first answer is cleaned. When `claude` does not answer (at most 12 seconds are
+given to it), the review goes on and it is asked once more right before anything is written. The `init` and `doctor`
+sign-in check names the address on the owner's own screen and does not register it there; `doctor --share` reads it first
+and takes it out by value, and every other address by its shape. It is held in memory only, the newest four (an account switched away from is still the owner's), and is never stored or logged. It is
+taken out in any letter case, with a `+tag`, after `GoogleDrive-` as macOS names a synced folder, also with `@` and the
+dots written as an entity, a percent sign or an escape of a string (`\\u0040`), in prose, evidence,
 suggestions and drawings alike, also where the pull request's own diff holds it: the owner's address is not repeated in
 a review because it stands in the code. Other people's addresses stay, also one that only contains the owner's
-(`xriley@example.com`, `riley@example.com.au`). Signed out, an API key, or an answer without an address: nothing
+(`xriley@example.com`, `riley@example.com.au`). Limit: an address spelled out in words (`riley (at) example`), or broken
+over two lines, is not recognised. Signed out, an API key, or an answer without an address: nothing
 changes. The address git is configured with is not read anywhere and so is not looked for.
 
 **Left alone:** the account name alone (`chown riley /app`, `/tmp/riley`, `"user":"riley"`), `/usr/local/bin`, `/tmp/x`,
@@ -4447,7 +4450,8 @@ the new head.
 
 **A pull request that cannot be read** (deleted, access gone) cannot be decided on. Its live request is not due again
 for 5 minutes, then 10, 20, 40 and from then on an hour, so it does not take a place among the first requests of every
-pass; a read that works ends this. A fault that fails every read (the network, a rate limit, the sign-in) defers nothing.
+pass; a read that works ends this. A fault that fails every read (the network, a rate limit, the sign-in) defers nothing; an error of GitHub's
+on this one pull request does.
 The wait is remembered by the running service only.
 
 **The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
@@ -9246,23 +9250,26 @@ join the two. An entry with a missing or malformed id is `unknown` and is never 
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
 
-**A head nothing has reported on yet.** A push starts its checks a few seconds later, so in that gap a head where no
-check is required reads `none_required`. Such a head, with no check run and no status at all, reads `pending` instead,
-and its approval is held like one that waits for running checks, when the base branch's newest commit has a check run or
-a status and PRowlet first saw the head less than ten minutes ago (`head_seen`; GitHub gives no time of a push, and the
-first sight is never before it).
+**A head nothing has reported on yet.** A push starts its checks some seconds later, so in that gap a head where no check
+is required reads `none_required`. When the review step meets such a head, with no check run and no status at all, on a
+base branch whose newest commit has a check run or a status, and PRowlet first saw it less than three minutes ago
+(`NEW_HEAD_WAIT_MS`), it waits for the rest of the three minutes and reads everything once more. What that second read says
+is the answer, so nothing is posted that says a check is running when none is. The first sight is the earlier of the
+job's queueing and a pass's look (`headAgeOf`; GitHub gives no time of a push), and a first review
+waits longer than that before it starts (`first_review_wait_minutes`), so this is met only by a quick follow-up or where
+that setting is 0. A stop ends the wait. The pass that looks at held approvals does not wait.
 
-| The head has | First seen | The base branch's newest commit has | `checks` | Reads added |
+| The head has | First seen | The base branch's newest commit has | Then | Reads added |
 | --- | --- | --- | --- | --- |
-| nothing | under 10 minutes ago | a check run | `pending` | 1 |
-| nothing | under 10 minutes ago | a status only | `pending` | 2 |
-| nothing | under 10 minutes ago | unreadable | `pending` | 1 |
-| nothing | under 10 minutes ago | nothing | `none_required` | 2 |
-| nothing | 10 minutes ago or more | not read | `none_required` | 0 |
+| nothing | under 3 minutes ago | a check run | waits, reads again | 1 and the second read |
+| nothing | under 3 minutes ago | a status only | waits, reads again | 2 and the second read |
+| nothing | under 3 minutes ago | unreadable | waits, reads again | 1 and the second read |
+| nothing | under 3 minutes ago | nothing | `none_required` | 2 |
+| nothing | 3 minutes ago or more | not read | `none_required` | 0 |
 | a run or a status | any | not read | by the order above | 0 |
 
-A repository that never has checks therefore never waits; it costs two reads at a decision made within those ten
-minutes. Limit: where checks run only on pull requests, the base branch's commits show none, and nothing is waited for.
+A repository that never has checks therefore never waits. Limit: where checks run only on pull requests, the base
+branch's commits show none, and nothing is waited for.
 
 A required context that is both a run and a status counts as running if either is. A list is complete when its items
 match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
@@ -9434,10 +9441,22 @@ keeps its review. A recovery call run a second time finds nothing and gives no d
 **A review the process keeps dying during.** A planned stop (Ctrl-C, `SIGTERM`, a restart or an upgrade) ends the
 review and puts its job back itself, so what a start finds `reviewing` is a process that was gone: a crash, a forced
 kill, a power cut. Without a bound, a pull request that brings the service down would be reviewed again at every start.
-The job keeps how many times in a row this happened, in `failure` (`interrupted:<n>`); a review that ends any other way
-clears it, and a planned stop neither counts nor clears. The third makes the job `failed` with the reason `interrupted`,
+The job keeps how many times in a row this happened, in `failure` (`interrupted:<n>`); a review that finishes or fails
+clears it, one the breaker gives back too, and a planned stop neither counts nor clears. The third makes the job `failed` with the reason `interrupted`,
 tells the owner and writes a history line: "PRowlet stopped unexpectedly three times in a row while reviewing it, so it
-gave up on it; run `prowlet review` to try again". With two or more reviews at once, every one under way counts.
+gave up on it; run `prowlet review` to try again". A dry start neither counts nor gives anything up.
+
+With two or more reviews at once nothing says which of them ended the process, so every one under way counts that once.
+Then reviews run one at a time, a big one that stands aside included, while such a job waits or runs, for an hour at the
+most (`interruptedLately` in `scheduling.ts`): the others finish and are cleared, and only the one that ends the process
+again counts on.
+
+```text
+ 3 at once    #1 #2 #3 ──► process gone      #1: 1   #2: 1   #3: 1
+ one at a time   #1 ──► process gone         #1: 2
+                 #1 ──► process gone         #1: failed, the owner is told
+                 #2 ──► reviewed, #3 ──► reviewed, then 3 at once again
+```
 
 | One job's reviews ended, in turn | Job | Reason |
 | --- | --- | --- |
@@ -9446,6 +9465,7 @@ gave up on it; run `prowlet review` to try again". With two or more reviews at o
 | gone, gone, gone | failed | `interrupted` |
 | gone, gone, planned stop, gone | failed | `interrupted` |
 | gone, gone, failed with an error, gone | queued | `interrupted:1` |
+| gone, gone, given back by the breaker, gone | queued | `interrupted:1` |
 | gone, gone, finished, asked again, gone | queued | `interrupted:1` |
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before

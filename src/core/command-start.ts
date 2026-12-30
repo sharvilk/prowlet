@@ -53,9 +53,9 @@ import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
-import { createSeatLook, readAccount, readSeat } from './seatLook.js'
+import { createSeatLook, readSeat, rememberAccount } from './seatLook.js'
 import type { Aside } from './loop.js'
-import { headAgeOf, readPrState } from './prStateReader.js'
+import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
 import { createClockWatch, recordGithubDate } from './githubDate.js'
@@ -374,7 +374,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       askMs = config.timeouts.askMs
       const io = await app.askIo(config)
       // the account in force, for the cleaners, as before a review
-      await readAccount(context.ports, signal)
+      await rememberAccount(context.ports, signal)
       return answerTurn(
         {
           ...io,
@@ -449,13 +449,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           return app.approvalWriter(gate)
         },
         readState: (repo, number) =>
-          readPrState(
-            deps.http,
-            repo,
-            number,
-            (ms) => sleeper.sleep(ms, stop),
-            headAgeOf(store, () => clock.now(), repo, number, dry),
-          ),
+          readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
         readSettings: (repo) => postSettingsNow(state, repo),
         // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
         // a held approval that rested on it ends: the safe direction.

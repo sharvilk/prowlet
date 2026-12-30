@@ -672,8 +672,10 @@ describe('the queue', () => {
   // | gone, gone, stopped by a planned stop, gone    | failed | interrupted   |
   // | gone, gone, failed with an error, gone         | queued | interrupted:1 |
   // | gone, gone, finished, asked again, gone        | queued | interrupted:1 |
+  // | gone, gone, given back by the breaker, gone    | queued | interrupted:1 |
+  // | gone, gone, gone in a dry run, stopped         | queued | interrupted:2 |
   it('gives a job up after three interrupted reviews in a row, which a planned stop neither counts nor ends', async () => {
-    type End = 'gone' | 'stop' | 'error' | 'finished'
+    type End = 'gone' | 'dry' | 'stop' | 'back' | 'error' | 'finished'
     const cases: [End[], string, string | null][] = [
       [['gone'], 'queued', 'interrupted:1'],
       [['gone', 'gone'], 'queued', 'interrupted:2'],
@@ -681,6 +683,9 @@ describe('the queue', () => {
       [['gone', 'gone', 'stop', 'gone'], 'failed', 'interrupted'],
       [['gone', 'gone', 'error', 'gone'], 'queued', 'interrupted:1'],
       [['gone', 'gone', 'finished', 'gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone', 'back', 'gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone', 'dry', 'stop'], 'queued', 'interrupted:2'],
+      [['dry', 'dry', 'dry'], 'queued', null],
     ]
     for (const [ends, state, failure] of cases) {
       const store = await openWatchStore(':memory:')
@@ -692,7 +697,9 @@ describe('the queue', () => {
         assert.ok(claimed, ends.join())
         if (end === 'gone')
           store.releaseInterrupted(++at, undefined, [], (given) => void told.push(given.id))
+        else if (end === 'dry') store.releaseInterrupted(++at, undefined, [], undefined, false)
         else if (end === 'stop') store.abandonClaim(claimed.id, ++at, '2026-11-25')
+        else if (end === 'back') store.abandonClaim(claimed.id, ++at, '2026-11-25', true)
         else if (end === 'error') store.releaseClaim(claimed.id, ++at, 'boom', 9)
         else {
           store.finish(claimed.id, 'done', ++at)

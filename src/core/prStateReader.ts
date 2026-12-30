@@ -196,30 +196,32 @@ async function readStandingReviews(
 }
 
 /**
- * How long a head with no check run and no status is waited for before it counts as having none, where the base branch
- * has checks: they are reported a while after a push.
+ * How old a head with no check run and no status must be to count as having none, where the base branch has checks: they
+ * are reported some seconds after a push.
  */
-export const NEW_HEAD_WAIT_MS = 10 * 60_000
+export const NEW_HEAD_WAIT_MS = 3 * 60_000
 
 /** How long ago PRowlet first saw the head. GitHub gives no time of a push; this is never longer ago than it. */
 export type HeadAge = (headSha: string) => number
 
-/** The age from the store's `head_seen` row, which a first look writes; a dry run writes nothing and counts it as new. */
+/** The age from the first sight the store has of the head: a pass's look, or the job that was queued for it. */
 export function headAgeOf(
-  store: Pick<WatchStore, 'headSeenAt' | 'noteHeadSeen'>,
+  store: Pick<WatchStore, 'headSeenAt' | 'listJobs'>,
   now: () => number,
   repo: RepoKey,
   number: number,
-  dry: boolean,
 ): HeadAge {
   return (headSha) => {
+    const queued = store
+      .listJobs()
+      .filter((j) => sameRepo(j.repo, repo) && j.number === number && j.headSha === headSha)
+      .map((j) => j.createdAt)
     const at = now()
-    const seen =
-      store.headSeenAt(repo, number, headSha) ??
-      (dry ? at : store.noteHeadSeen(repo, number, headSha, at))
-    return at - seen
+    return at - Math.min(store.headSeenAt(repo, number, headSha) ?? at, at, ...queued)
   }
 }
+
+const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 /** Whether the base branch's newest commit has a check run or a status. A read that fails counts as yes: it holds. */
 async function baseHasChecks(http: GithubHttp, commit: string): Promise<boolean> {
@@ -276,11 +278,14 @@ export async function readPrState(
     read.checks === 'none_required' &&
     inputs.checkRuns.entries.length === 0 &&
     inputs.statuses.entries.length === 0
-  if (!nothingYet || headAge === undefined || headAge(pull.headSha) >= NEW_HEAD_WAIT_MS) return read
-  // the checks may not be there yet: read as still running, so the approval is held as for running checks
-  return (await baseHasChecks(http, `${base}/commits/${branchPath(pull.baseRef)}`))
-    ? { ...read, checks: 'pending' }
-    : read
+  if (!nothingYet || headAge === undefined || sleep === undefined) return read
+  const left = NEW_HEAD_WAIT_MS - headAge(pull.headSha)
+  if (left <= 0 || !(await baseHasChecks(http, `${base}/commits/${branchPath(pull.baseRef)}`))) {
+    return read
+  }
+  // the checks may not be there yet: wait until they would be, and read once more
+  await sleep(left)
+  return readPrState(http, repo, number, sleep)
 }
 
 /**

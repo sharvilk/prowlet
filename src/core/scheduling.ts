@@ -43,7 +43,7 @@ import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
-import { engineReason } from './history.js'
+import { engineReason, INTERRUPTED_ALONE_MS, wasInterrupted } from './history.js'
 import { decide, inQuietHours, panelOptionsFor, reviewPlaces } from './scheduler.js'
 import type { NextAction, ScheduleConfig } from './scheduler.js'
 import type { Retries, Timeouts } from './giveUp.js'
@@ -262,12 +262,18 @@ export function createScheduling(deps: {
     return hold
   }
 
+  // Reviews that ended with the process gone are read one after another, so the next time only the one that ends it is
+  // counted (`releaseInterrupted`). Not for ever: one that cannot be claimed yet does not hold the others to one place.
+  const interruptedLately = (jobs: readonly QueuedJob[]): boolean =>
+    jobs.some((j) => wasInterrupted(j.failure) && clock.now() - j.updatedAt < INTERRUPTED_ALONE_MS)
+
   // A pause of the breaker ends with a test, and the test is one review: several at once would each be given back,
   // and from the third give-back on a failure that used the seat costs its pull request an attempt. So one place
   // until a review works. A job a killed service's run may still hold is not one of the reviews that could start.
   const placesNow = (jobs: readonly QueuedJob[]): number => {
     const places = reviewPlaces(config)
-    if (!several || readBreaker(store.getState().breaker).until === null) return places
+    const alone = readBreaker(store.getState().breaker).until !== null || interruptedLately(jobs)
+    if (!several || !alone) return places
     const held = new Set(deps.held?.() ?? [])
     const stuck = jobs.filter((j) => j.state === 'reviewing' && held.has(j.id)).length
     return Math.min(places, 1 + stuck)
@@ -313,7 +319,10 @@ export function createScheduling(deps: {
           waitsForColleagues(j),
       ).length,
       firstReviewReadyAt: waits.earliest,
-      running: jobs.filter((j) => j.state === 'reviewing' && j.id !== besides).length,
+      // the big one that stands aside takes a place while an interrupted review has to run alone
+      running: jobs.filter(
+        (j) => j.state === 'reviewing' && (j.id !== besides || interruptedLately(jobs)),
+      ).length,
       paused: store.getState().paused,
       pausedFor: store.getState().pausedFor,
       reviewsToday,

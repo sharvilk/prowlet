@@ -1910,6 +1910,29 @@ describe('a live request whose pull request cannot be read', () => {
     assert.equal(r.deps.memory.requestUnread?.size, 0)
   })
 
+  it('forgets the waits of requests that are over, and a dry pass defers nothing', async () => {
+    const r = rig()
+    request(1)
+    request(2)
+    const memory: NonNullable<Rig['deps']['memory']> = { unread: '', dry: '', wait: '' }
+    r.deps.memory = memory
+    r.gh.on(PULL, json(404, { message: 'Not Found' }))
+    r.gh.on('/repos/acme/api/pulls/2$', json(404, { message: 'Not Found' }))
+    await headMovePass({ ...r.deps, dry: true })
+    await headMovePass({ ...r.deps, dry: true })
+    assert.equal(reads(r), 2, 'due again at once')
+    const waits = (): number[] => [...(memory.requestUnread?.keys() ?? [])]
+    assert.deepEqual(waits(), [])
+    await headMovePass(r.deps)
+    assert.equal(waits().length, 2)
+    const over = rowOf(2)
+    assert.ok(over)
+    store.settleChangeRequest(over.jobId, 'merged', r.clock.now())
+    r.clock.set(r.clock.now() + 5 * 60_000)
+    await headMovePass(r.deps)
+    assert.deepEqual(waits(), [rowOf(1)?.jobId])
+  })
+
   it('is not deferred when every read would fail, and one that reads is read at every pass', async () => {
     const r = rig()
     request(1)

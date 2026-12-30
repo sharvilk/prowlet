@@ -93,9 +93,9 @@ request is moved to another base branch, which changes what was reviewed.
 
 **Why.** A wrong approval is the worst thing it can do in your name.
 
-**Decided**, for the next release: a commit with no check reported on it yet, on a base branch that has checks, is waited
-for up to ten minutes like one whose checks are running, since checks start a moment after a push. A repository with no
-checks does not wait.
+**Decided**, for the next release: a commit first seen less than three minutes ago, with no check reported on it yet, on
+a base branch that has checks, is looked at once more when those three minutes are over, since checks start a moment
+after a push. A repository with no checks does not wait.
 
 ### Asking for changes is off until you ask for it, and rests only on confirmed problems
 

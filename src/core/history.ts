@@ -96,6 +96,13 @@ export const INTERRUPTED_GIVE_UP = 3
  */
 export const INTERRUPTED_REASON = 'interrupted'
 
+/** How long after such an end reviews run one at a time, at the most. */
+export const INTERRUPTED_ALONE_MS = 60 * 60_000
+
+/** Whether the job's last review ended with the process gone, and it waits or runs again. */
+export const wasInterrupted = (failure: string | null): boolean =>
+  failure?.startsWith(`${INTERRUPTED_REASON}:`) === true
+
 /** The reason stored on a job that a review failed, for `failureSentence` to read back. */
 export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
