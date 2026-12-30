@@ -1413,6 +1413,10 @@ export async function claimAndReview(
           store
             .listPullNotifications(target.repo, job.number, 200)
             .some((n) => n.summary?.includes(sentence) === true),
+        told: (reviewId) =>
+          store
+            .listPullNotifications(target.repo, job.number, 200)
+            .some((n) => n.reviewId === String(reviewId)),
         refresh: async () => {
           const viewer = store.getState().login
           const row = store.liveChangeRequest(target.repo, job.number)

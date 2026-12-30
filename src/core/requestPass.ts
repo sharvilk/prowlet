@@ -410,6 +410,8 @@ export async function stepRequest(
         return 'done'
       case 'keep':
         if (!env.dry) {
+          // nothing to do for a commit that was read against the base the pull request has; for another base, one review
+          if (state === 'open' && !pull.draft && env.headSettled) await env.queueReReview(row)
           env.store.deferChangeRequest(
             row.jobId,
             nextHoldCheck({ heldAt: row.loggedAt }, env.clock.now()),

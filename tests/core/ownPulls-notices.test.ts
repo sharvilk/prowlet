@@ -61,6 +61,17 @@ describe('a failure on your own pull request', () => {
   })
 })
 
+describe('a review of your own pull request that a warning kept from being posted', () => {
+  it('is explained once, by the warning, not a second time by the reason', async () => {
+    const step = await build(
+      own({ ownPulls: 'post', outcome: outcomeOf({ forbiddenRefused: 1 }) }),
+    ).step()
+    const said = step.notification?.summary ?? ''
+    assert.equal(said.match(/tried a tool call it was not allowed/g)?.length, 1, said)
+    assert.match(said, /^PRowlet posted nothing on your own pull request\. /)
+  })
+})
+
 describe('a pull request of yours that merged while PRowlet was reading it', () => {
   it('says "Fix first", as the posted review does, and the menu bar knows the opening', async () => {
     const t = build(own({ ownPulls: 'private', pull: merged }))

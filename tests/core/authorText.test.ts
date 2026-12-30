@@ -194,19 +194,56 @@ describe('the findings copied for the author', () => {
   })
 })
 
+describe('how a copied finding stands', () => {
+  const holding = [
+    { id: 'j', key: 'j', storedIds: ['j'], fixFirst: true },
+    { id: 'q', key: 'q', storedIds: ['q'], fixFirst: true },
+  ]
+  const said = (merged: boolean): string =>
+    pullDetail({
+      record: record([finding('j'), finding('q', { kept: false, verdict: 'unsure' })]),
+      usage: [],
+      holding,
+      ...(merged ? { merged: true } : {}),
+    })?.forAuthor ?? ''
+
+  it('is a fix before merging, or first once merged; a question is never called one', () => {
+    for (const [merged, words] of [
+      [false, 'This needs a fix before merging.'],
+      [true, 'Fix first.'],
+    ] as const) {
+      const [, fix = '', question = ''] = said(merged).split(/\n\n(?=\S+ \*\*Title)/)
+      assert.ok(fix.includes(words), said(merged))
+      assert.doesNotMatch(question, /needs a fix|Fix first|can wait/)
+      assert.match(question, /Could you confirm/)
+    }
+  })
+})
+
 describe('the copy and a posted comment', () => {
   const kinds: [string, PanelRunSpec][] = [
     ['a blocker', { kept: [blocker()] }],
-    [
-      'a major with what would fix it',
-      { kept: [pfinding('f', { suggestion: 'Check the list first.' })] },
-    ],
+    ['a major with what would fix it', { kept: [pfinding('f', { fix: 'Check the list first.' })] }],
     [
       'a minor that can wait',
       { kept: [blocker(), pfinding('m', { severity: 'minor', line: 12 })] },
     ],
     ['a diagram', { kept: [pfinding('d', { diagram: 'a -> b\n  |\n  c' })] }],
   ]
+
+  it('keeps the branch a review read as it is, or not at all', () => {
+    const baseOf = (baseRef: string) =>
+      buildReviewRecord({
+        job: { ...JOB, baseRef },
+        panel: outcomeOf().panel,
+        passUsage: [],
+        step: {},
+        now: 1,
+      }).coverage.baseRef
+    assert.equal(baseOf('release/2.1'), 'release/2.1')
+    // cleaning would change it, and a changed name could be another branch's
+    assert.equal(baseOf(`ghp_${'Ab1'.repeat(12)}`), undefined)
+  })
 
   for (const [name, spec] of kinds) {
     it(`say the same of ${name}`, async () => {

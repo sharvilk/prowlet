@@ -106,7 +106,8 @@ nothing back, and the request, the Comment and your notice say that it still sta
 the next release: closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
 `keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss. **Decided**, for the next
-release: a review of the base branch the pull request had before it was retargeted takes nothing back.
+release: a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
+read again for the new base, once, and that review decides.
 
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 

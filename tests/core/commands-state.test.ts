@@ -1519,6 +1519,57 @@ describe('prowlet review', () => {
       assert.equal(store.isApprovalSettled(jobId), false)
     })
 
+    it('is asked about only for the owner’s own ask, and only the review the job names counts', async () => {
+      const { h, jobId } = approvedJob()
+      h.gh.on(REVIEWS, json(200, [listed('DISMISSED')]))
+      // what a dismissed finding asks for
+      assert.equal(store.requestReview('acme/api', 1, T0 + 1, undefined, false, undefined), 'done')
+      const other = { jobId, reviewId: 8, answer: 'dismissed' as const }
+      assert.equal(store.requestReview('acme/api', 1, T0 + 1, undefined, true, other), 'done')
+      untouched()
+      store.saveReviewRecord({
+        jobId,
+        repo: 'acme/api',
+        number: 1,
+        headSha: HEAD,
+        baseSha: sha(0xb1),
+        gate: 'REVISE',
+        reasons: ['surviving_finding'],
+        findingsText: '',
+        findings: [
+          {
+            id: 'F1',
+            severity: 'minor',
+            category: 'correctness',
+            file: 'src/a.ts',
+            line: 1,
+            endLine: null,
+            text: 'One\nBody.',
+            kept: true,
+            lens: 'trace',
+            verdict: 'confirmed',
+          },
+        ],
+        draftText: null,
+        coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+        lenses: [],
+        postedKind: 'approval',
+        reviewId: 9,
+        model: null,
+        costUsd: null,
+        costPartial: false,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        createdAt: T0,
+      })
+      const said = await h.run('dismiss-finding', 'acme/api#1', 'F1', '--reason', 'not a problem')
+      assert.equal(said.code, 0, said.err)
+      assert.deepEqual(h.gh.paths(REVIEWS), [])
+      untouched()
+    })
+
     it('asks nothing when the head moved on and a new job waits, and keeps the old record', async () => {
       const { h } = approvedJob()
       h.gh.on(REVIEWS, () => {
