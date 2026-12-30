@@ -413,6 +413,23 @@ describe('the pass-by-pass panel', () => {
 describe('the one confirmation dialog', () => {
   const action = { kind: 'post-draft', repo: 'acme/api', number: 412 }
 
+  it('never says that nothing was written while a request for changes may stand on GitHub', () => {
+    const sent = detail({
+      gate: 'REVISE',
+      reasons: [],
+      postedKind: 'nothing',
+      requestUnconfirmed: true,
+    })
+    const panel = textOf(pull.passPanel(sent))
+    for (const said of [panel, pull.summaryLine(sent)]) {
+      assert.match(said, /May have requested changes; PRowlet has not confirmed it yet/)
+      assert.doesNotMatch(said, /Wrote nothing|Left to you/)
+    }
+    assert.match(panel, /Gate: Not confirmed/)
+    const none = detail({ gate: 'REVISE', reasons: [], postedKind: 'nothing' })
+    assert.match(pull.summaryLine(none), /Wrote nothing on GitHub/)
+  })
+
   it('asks the question in plain words with the facts the page knows, and never offers an approval', () => {
     const view = render.confirmView(action, doc(), NOW)
     assert.equal(view.title, 'Post the draft?')

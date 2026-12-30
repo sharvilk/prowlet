@@ -56,7 +56,7 @@ const short = (sha: string): string => sha.slice(0, 12)
 /** A record kept before a request was sent says nothing of what reached GitHub until that is read back. */
 const didOnGitHub = (record: AskContext['record']): string =>
   record.coverage.requestIntent === true && record.postedKind === 'nothing'
-    ? 'sent a request for changes, not yet confirmed'
+    ? 'may have requested changes, not confirmed'
     : record.postedKind
 
 function facts(context: AskContext): string[] {
