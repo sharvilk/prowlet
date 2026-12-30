@@ -53,12 +53,18 @@ const iso = (ms: number | null): string =>
   ms === null ? 'unknown time' : new Date(ms).toISOString()
 const short = (sha: string): string => sha.slice(0, 12)
 
+/** A record kept before a request was sent says nothing of what reached GitHub until that is read back. */
+const didOnGitHub = (record: AskContext['record']): string =>
+  record.coverage.requestIntent === true && record.postedKind === 'nothing'
+    ? 'may have requested changes, not confirmed'
+    : record.postedKind
+
 function facts(context: AskContext): string[] {
   const { record } = context
   const lines = [
     `Pull request: ${context.repo}#${context.number}`,
     `Reviewed commits: head ${context.headSha}, base ${context.baseSha}`,
-    `PRowlet's review of it (${iso(record.createdAt)}): gate ${record.gate}, ${record.findings.length} finding${record.findings.length === 1 ? '' : 's'} kept, what it did on GitHub: ${record.postedKind}`,
+    `PRowlet's review of it (${iso(record.createdAt)}): gate ${record.gate}, ${record.findings.length} finding${record.findings.length === 1 ? '' : 's'} kept, what it did on GitHub: ${didOnGitHub(record)}`,
   ]
   for (const outcome of context.outcomes) {
     lines.push(

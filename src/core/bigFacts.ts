@@ -124,6 +124,10 @@ function isRecordedData(folders: readonly string[], name: string, binary: boolea
   )
 }
 
+/** Where the installed-packages folder is among a path's parts, in any case; -1 when none is. */
+export const installedAt = (parts: readonly string[]): number =>
+  parts.findIndex((part) => part.toLowerCase() === 'node_modules')
+
 function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKind, ReadLevel] {
   const parts = path.toLowerCase().split('/')
   const name = parts.pop() ?? ''
@@ -135,7 +139,7 @@ function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKin
   if (lockfile) return ['lockfile', 'skimmed']
   if (risks.length > 0) return ['sensitive', 'full']
   if (!CONFIG_NAME.test(name)) {
-    const installed = parts.indexOf('node_modules')
+    const installed = installedAt(parts)
     if (installed >= 0 && !parts.slice(0, installed).includes('src')) {
       return ['vendored', 'skimmed']
     }

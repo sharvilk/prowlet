@@ -619,7 +619,7 @@ describe('the requests for changes that still stand keep being watched', () => {
     assert.ok(!out.includes('request for changes PRowlet made'), out)
   })
 
-  it('the pass over the fresh history still takes the carried request back when its pull request closes', async () => {
+  it('the pass over the fresh history still takes the carried request back when it is told to stop', async () => {
     await seedFolder(seedRequests)
     const m = await machine()
     await m.prowlet('reset', '--yes')
@@ -638,7 +638,7 @@ describe('the requests for changes that still stand keep being watched', () => {
           },
         ])
       }
-      return json(200, pullJson({ number: n, head: OLD, state: 'closed', users: [OWNER] }))
+      return json(200, pullJson({ number: n, head: OLD, users: [OWNER] }))
     })
     const report = await headMovePass({
       http: gh,
@@ -650,7 +650,7 @@ describe('the requests for changes that still stand keep being watched', () => {
       approval: {
         writer: () => w.writer,
         readState: () => Promise.resolve(clearState(OLD)),
-        readSettings: () => Promise.resolve({ ...SETTINGS, requestChanges: true }),
+        readSettings: () => Promise.resolve({ ...SETTINGS, requestChanges: false }),
         readNoteIds: () => Promise.resolve(new Set<string>()),
         sleep: () => Promise.resolve(),
       },

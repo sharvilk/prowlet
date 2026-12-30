@@ -120,6 +120,8 @@ const MADE = [
       'unreadable-tree',
       'sanitize-failed',
       'outside-read',
+      'low-disk',
+      'files-too-large',
     ] as const
   ).map((kind) => failureSentence(engineReason(kind))),
 ]

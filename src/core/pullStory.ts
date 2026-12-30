@@ -141,6 +141,9 @@ export function reviewLine(
         .filter((x) => x !== null)
         .join('. ')
     default: {
+      if (detail.requestUnconfirmed === true) {
+        return 'May have requested changes: PRowlet has not confirmed it'
+      }
       // "the author pushed a new commit" is said only when the stored reason says the head moved; a pull request
       // that gained a newer commit later keeps its own reason, and the page says there is a newer commit apart.
       // their own: nothing was stopped and nobody is left to review it
@@ -193,6 +196,7 @@ const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
   [failureSentence(engineReason('scan-overflow')), UNLESS_PROWLET],
   [failureSentence(engineReason('prompt-too-large')), UNLESS_PROWLET],
   [failureSentence(engineReason('unreadable-tree')), UNLESS_PROWLET],
+  [failureSentence(engineReason('files-too-large')), UNLESS_PROWLET],
   [failureSentence(engineReason('review-md-hit')), UNLESS_REVIEW_MD],
   [failureSentence(engineReason('sanitize-failed')), UNLESS_PROWLET],
   [failureSentence(engineReason('outside-read')), UNLESS_INSIDE],
@@ -206,6 +210,7 @@ const OWN_FIXED_FAILURES: ReadonlyMap<string, string> = new Map(
       ['scan-overflow', UNLESS_PROWLET],
       ['prompt-too-large', UNLESS_PROWLET],
       ['unreadable-tree', UNLESS_PROWLET],
+      ['files-too-large', UNLESS_PROWLET],
       ['review-md-hit', UNLESS_REVIEW_MD],
       ['sanitize-failed', UNLESS_PROWLET],
       ['outside-read', UNLESS_INSIDE],
@@ -360,20 +365,21 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   const own = view.own !== undefined
   return {
     stopped: scan === null ? [] : stopLines(scan),
-    author: own
-      ? null
-      : authorSentence(
-          detail.postedKind,
-          detail.counts,
-          detail.dismissed,
-          other === undefined
-            ? null
-            : {
-                commit: other.headSha,
-                kind: other.kind === 'approved' ? 'approved' : 'posted',
-                withdrawn: other.withdrawn,
-              },
-        ),
+    author:
+      own || detail.requestUnconfirmed === true
+        ? null
+        : authorSentence(
+            detail.postedKind,
+            detail.counts,
+            detail.dismissed,
+            other === undefined
+              ? null
+              : {
+                  commit: other.headSha,
+                  kind: other.kind === 'approved' ? 'approved' : 'posted',
+                  withdrawn: other.withdrawn,
+                },
+          ),
     approval: own ? null : approvalSentence(detail.blocking),
     todo: own ? ownTodo(stopSentence) : scan === null ? null : todoOf(scan),
     again:
@@ -453,7 +459,11 @@ export function pullStory(
   const happenedWithoutOutcome = (): string => {
     if (detail !== null) {
       const did =
-        own && detail.postedKind === 'nothing' ? POSTED_NOTHING : DID_OF_KIND[detail.postedKind]
+        detail.requestUnconfirmed === true
+          ? 'may have requested changes'
+          : own && detail.postedKind === 'nothing'
+            ? POSTED_NOTHING
+            : DID_OF_KIND[detail.postedKind]
       return `PRowlet reviewed commit ${shortSha(detail.headSha)} and ${did}.${thenEnded}`
     }
     if (newest !== undefined && newest.state === 'done' && !newest.dry) {

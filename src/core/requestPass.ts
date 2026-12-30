@@ -19,8 +19,11 @@ import type { ApprovalPassDeps } from './approvalHolds.js'
 import {
   CLEARED_LINES,
   REQUEST_NOTICES,
+  asksInRecord,
   clearRequest,
   decideRequestStep,
+  deepReadFailed,
+  mayTakeBack,
   REQUEST_GIVE_UP_MS,
   REQUEST_UNREADABLE_GIVE_UP_MS,
   findOrphanRequest,
@@ -32,9 +35,13 @@ import {
   settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
+import { asciiLower } from './marker.js'
+import type { RequestLevels } from './changeRequest.js'
+import { scanHeldAt } from './keptReview.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
-import { listAllReviews } from './publishFacts.js'
+import { findViewerReviews, listAllReviews } from './publishFacts.js'
+import { pullsPastRetention } from './retention.js'
 import { REQUEST_ADOPTED_EPISODE } from './watch-ports.js'
 import type { GithubHttp, StoredChangeRequest, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts } from './watch-types.js'
@@ -48,6 +55,8 @@ export type RequestPassEnv = {
     WatchStore,
     | 'getState'
     | 'getLatestReviewRecord'
+    | 'listReviewRecords'
+    | 'listPullRetention'
     | 'listDismissals'
     | 'recordChangeRequest'
     | 'liveChangeRequest'
@@ -67,6 +76,8 @@ export type RequestPassEnv = {
   approval: ApprovalPassDeps
   /** The pull request's head has been its head for the quiet wait. */
   headSettled: boolean
+  /** `[rereview] keep_review_days`: how long a closed pull request's request is watched; 0 or absent, for ever. */
+  keepReviewDays?: number
   counts: RequestCounts
   log: (event: Omit<HistoryEvent, 'kind'>) => void
   /** Queues the one re-review of the pull request's current head (the pass's own rules decide whether it is allowed). */
@@ -93,17 +104,20 @@ const GONE_LINES = {
   superseded:
     'PRowlet found a review of yours on the pull request after its request for changes, so its request no longer stands',
 } as const
+const STAYED_CLOSED_LINE =
+  'PRowlet stopped watching its request for changes: the pull request stayed closed. The request is still on it, so dismiss it yourself if the pull request is opened again'
 const CANNOT_TAKE_BACK_LINE =
   'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
 
 /**
- * What the newest stored review shows of the request: nothing it can rely on, or whether any finding the request rests on
- * is still in force. `own` is true when no finding was settled by a cited fix (the owner's dismissals alone settled it).
+ * What the newest stored review shows of the request: nothing it can rely on, or whether anything still holds it
+ * (`mayTakeBack`). `own` is true when no finding was settled by a cited fix (the owner's dismissals alone settled it).
  */
 async function evidenceOf(
   env: RequestPassEnv,
   row: StoredChangeRequest,
   pull: PullFacts,
+  levels: RequestLevels,
 ): Promise<RequestStepFacts['evidence']> {
   try {
     const record = env.store.getLatestReviewRecord(row.repo, row.number)
@@ -118,13 +132,23 @@ async function evidenceOf(
     // a note counts only while it still exists and a review is given it; unreadable notes count for nothing
     const noted = record.findings.some((finding) => finding.noteAside !== undefined)
     const noteIds = noted ? await env.approval.readNoteIds(row.repo) : null
-    const standing = requestStandingFromRecord(
-      row,
-      record,
-      env.store.listDismissals(row.repo, row.number),
-      noteIds,
-    )
-    return standing === null ? 'none' : { requesting: standing.open > 0, own: standing.fixed === 0 }
+    const dismissals = env.store.listDismissals(row.repo, row.number)
+    const standing = requestStandingFromRecord(row, record, dismissals, noteIds)
+    if (standing === null) return 'none'
+    const facts = {
+      standing,
+      asking: asksInRecord(record, dismissals, noteIds, levels),
+      // the request's own review is what it rests on: only a later one has to show that nothing new is there
+      deepReadFailed: record.jobId !== row.jobId && deepReadFailed(record),
+      scanHeld:
+        scanHeldAt(env.store.listReviewRecords(row.repo, row.number), pull.headSha) !== null,
+    }
+    const own = standing.fixed === 0
+    if (!mayTakeBack(facts)) return { requesting: true, own }
+    // nor on a commit that a review already on the pull request says the scan matched
+    const seen = await findViewerReviews(env.http, row.repo, row.number, env.login, pull.headSha)
+    const scanHeld = seen.scanHeld || seen.pending.kind === 'unreadable'
+    return { requesting: !mayTakeBack({ ...facts, scanHeld }), own }
   } catch {
     return 'none'
   }
@@ -286,6 +310,14 @@ async function clear(
   }
 }
 
+/** Whether the retention sweep first found the pull request closed at least the retention time ago. */
+function closedTooLong(env: RequestPassEnv, row: StoredChangeRequest): boolean {
+  const rows = env.store
+    .listPullRetention()
+    .filter((one) => asciiLower(one.repo) === asciiLower(row.repo) && one.number === row.number)
+  return pullsPastRetention(env.clock.now(), env.keepReviewDays ?? 0, rows).length > 0
+}
+
 /**
  * One live row of one pull request: decides and applies its step. `got` is the pull request as read this pass. Never
  * throws; `stop` says the rest of the pass would fail the same way.
@@ -302,10 +334,9 @@ export async function stepRequest(
     } catch {
       return 'done'
     }
-    const open = pull.state === 'open' && !pull.merged
     const state = pull.merged ? 'merged' : pull.state
     const settings =
-      row.state === 'standing' && open ? await env.approval.readSettings(row.repo) : null
+      row.state === 'standing' && !pull.merged ? await env.approval.readSettings(row.repo) : null
     // A request the owner dismissed by hand, or replaced with a review of their own, is no longer there to watch: the row
     // is settled before anything is said of it. Reviews that cannot be read leave the row as it is.
     if (settings !== null && !paused && !env.dry && pull.repositoryId === row.repositoryId) {
@@ -336,11 +367,13 @@ export async function stepRequest(
                 settings.publish !== 'post' ||
                 onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login }),
             },
-      evidence: settings !== null && !paused && open ? await evidenceOf(env, row, pull) : 'none',
+      evidence:
+        settings !== null && !paused
+          ? await evidenceOf(env, row, pull, settings.requestLevels)
+          : 'none',
       headSettled: env.headSettled,
+      closedTooLong: state === 'closed' && closedTooLong(env, row),
     }
-    // closed and merged need no settings: the decision reads them only for an open pull request
-    if (!open) facts.settings = { stop: false }
     const step = decideRequestStep(facts)
     switch (step.kind) {
       case 'reconcile':
@@ -352,7 +385,18 @@ export async function stepRequest(
         }
         return 'done'
       case 'settle':
-        if (!env.dry) env.store.settleChangeRequest(row.jobId, step.why, env.clock.now())
+        if (env.dry) return 'done'
+        if (env.store.settleChangeRequest(row.jobId, step.why, env.clock.now())) {
+          if (step.why === 'closed') {
+            notice(env, row, pull, REQUEST_NOTICES.stayed_closed, `request_closed:${row.jobId}`)
+            env.log({
+              repo: row.repo,
+              number: row.number,
+              headSha: null,
+              detail: STAYED_CLOSED_LINE,
+            })
+          }
+        }
         return 'done'
       case 'clear':
         return await clear(env, row, pull, step.why, step.reReviewAfter)

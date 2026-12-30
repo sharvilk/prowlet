@@ -203,6 +203,7 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['PRowlet could not read all the reviews', CHECK_REQUEST],
   ['PRowlet could not find the request for changes', CHECK_REQUEST],
   ['PRowlet could not take back its request', 'Change request stuck'],
+  ['PRowlet stopped watching its request', 'Request left on closed PR'],
   ["PRowlet's request for changes did land", 'Change request landed'],
   ['The request for changes could not be posted', 'Change request not posted'],
   ['The Comment may have been posted', 'Check if comment posted'],
@@ -225,6 +226,8 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ["the repository's REVIEW.md", 'REVIEW.md has hidden text'],
   ['the checkout could not be made safe', 'Unsafe to check out'],
   ["the pull request's files cannot be checked out", "Can't check out the files"],
+  ['not enough free disk space', 'Not enough free disk'],
+  ['the files of this pull request are too large', 'Files too large to read'],
   ['a review pass opened a path outside', 'Review left its checkout'],
   // notices about PRowlet itself, which have no pull request
   ['Reviews failed in a row', 'Reviews keep failing'],

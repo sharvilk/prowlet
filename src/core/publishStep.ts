@@ -48,6 +48,7 @@ import {
   findOrphanRequest,
   findOwnRequestReview,
   fixedKeysAfter,
+  mayTakeBack,
   lookOwnRequestReview,
   requestStandingFromPanel,
 } from './changeRequests.js'
@@ -172,7 +173,7 @@ import type {
   RefutedHolds,
   OwnPullRequests,
 } from './watch-scope.js'
-import { secondTraceBudgetClause } from './usage.js'
+import { formatUsd, secondTraceBudgetClause } from './usage.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -247,8 +248,8 @@ export type RequestStepInput = {
   refresh: () => Promise<void>
   /** Whether the owner dismissed PRowlet's request on this pull request by hand and has not asked for a review since (the ask lifts the block itself); it throws when the database cannot be read. */
   dismissedByOwner: () => boolean
-  /** Whether the owner was already told, on this pull request, that PRowlet does not request changes on one with more reviews than it reads. */
-  reviewsCutToldBefore?: () => boolean
+  /** Whether a notice about this pull request already said this sentence to the owner. */
+  toldBefore?: (sentence: string) => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -1622,16 +1623,20 @@ async function takeBackRequest(
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
     fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
-    // a second reading that did not finish is not grounds to take anything back; what was answered fixed is kept
-    if (input.panel.deepTrace === 'failed') return false
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
     })
-    if (!verdict.ok || verdict.verdict.requesting !== 0) return false
-    // not enough that nothing confirmed asks now: every finding the request rests on must be settled by this review
     const standing = requestStandingFromPanel(row, input.panel)
-    if (standing === null || standing.open > 0) return false
+    if (!verdict.ok || standing === null) return false
+    // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
+    const allows = mayTakeBack({
+      standing,
+      asking: verdict.verdict.requesting !== 0,
+      deepReadFailed: input.panel.deepTrace === 'failed',
+      scanHeld: false,
+    })
+    if (!allows) return false
     if (!(await asideStillStands(input, row.findingKeys))) return false
     const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
     const live = await readLivePull(input.http, repo, job.number, input.sleep)
@@ -2038,32 +2043,44 @@ function posted(
   // A second reading that stopped at the budget names the setting here, to the owner alone.
   const budgetStop = input.panel.deepTraceBudget
   const budgetClause = budgetStop === undefined ? '' : secondTraceBudgetClause(budgetStop)
+  // a request left standing by the second reading is said with what ends it, and where the budget stops it only once
+  const stands = heldByReading(input, p)
+  const repeated =
+    stands !== null && budgetStop !== undefined && toldBefore(input, BUDGET_HOLDS_REQUEST)
+  const standing =
+    stands === null || repeated
+      ? undefined
+      : budgetStop === undefined
+        ? `Your request for changes from ${stands} still stands: a review that finishes the second reading and finds nothing takes it back, or dismiss it on GitHub.`
+        : `Your request from ${stands} still stands: ${BUDGET_HOLDS_REQUEST}. Raise \`${budgetStop.setting}\` (now ${formatUsd(budgetStop.totalUsd)}), or dismiss it on GitHub.`
   const said = withRedactionClause(
-    notRequested === 'refused'
-      ? REQUEST_REFUSED_SENTENCE
-      : notRequested === 'not_sent'
-        ? REQUEST_NOT_SENT_SENTENCE
-        : notRequested === 'owner_dismissed_request'
-          ? REQUEST_DISMISSED_SENTENCE
-          : notRequested === 'reviews_cut'
-            ? toldBefore(input)
-              ? undefined
-              : REQUEST_TOO_MANY_REVIEWS_SENTENCE
-            : notRequested !== undefined && notRequested !== 'taken_off'
-              ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
-              : decision.kind === 'comment' && decision.requestStands === true
-                ? standsSummary(input, p)
-                : notApprovedText === undefined ||
-                    notApprovedWhy === 'scan_signal' ||
-                    notApprovedWhy === 'taken_off' ||
-                    notRequested === 'taken_off'
-                  ? undefined
-                  : `${REASON_PREFIX}${reasonText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
+    standing !== undefined
+      ? standing
+      : notRequested === 'refused'
+        ? REQUEST_REFUSED_SENTENCE
+        : notRequested === 'not_sent'
+          ? REQUEST_NOT_SENT_SENTENCE
+          : notRequested === 'owner_dismissed_request'
+            ? REQUEST_DISMISSED_SENTENCE
+            : notRequested === 'reviews_cut'
+              ? toldBefore(input, REQUEST_TOO_MANY_REVIEWS_SENTENCE)
+                ? undefined
+                : REQUEST_TOO_MANY_REVIEWS_SENTENCE
+              : notRequested !== undefined && notRequested !== 'taken_off'
+                ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
+                : decision.kind === 'comment' && decision.requestStands === true
+                  ? standsSummary(input, p)
+                  : notApprovedText === undefined ||
+                      notApprovedWhy === 'scan_signal' ||
+                      notApprovedWhy === 'taken_off' ||
+                      notRequested === 'taken_off'
+                    ? undefined
+                    : `${REASON_PREFIX}${reasonText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' && !repeated ? `; ${budgetClause}` : ''}.`,
     p,
   )
-  // said on its own where the summary is about something else
+  // said on its own where the summary is about something else, and not again for a request already said to wait on it
   const finished =
-    budgetClause === '' || said?.includes(budgetClause) === true
+    budgetClause === '' || stands !== null || said?.includes(budgetClause) === true
       ? said
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
@@ -2095,11 +2112,29 @@ function posted(
 }
 
 /** Whether the owner already has the "more reviews than are read" sentence for this pull request; a ledger that cannot be read counts as not told. */
-function toldBefore(input: PublishStepInput): boolean {
+function toldBefore(input: PublishStepInput, sentence: string): boolean {
   try {
-    return input.requests?.reviewsCutToldBefore?.() === true
+    return input.requests?.toldBefore?.(sentence) === true
   } catch {
     return false
+  }
+}
+
+const BUDGET_HOLDS_REQUEST =
+  'no review can take it back while the second reading stops at the budget'
+
+/**
+ * The short commit of PRowlet's own standing request when this review's second reading did not finish, so it cannot
+ * take the request back and the Comment does not already say that the request stands; else null.
+ */
+function heldByReading(input: PublishStepInput, p: Plan): string | null {
+  if (input.panel.deepTrace !== 'failed') return null
+  if (p.decision.kind === 'comment' && p.decision.requestStands === true) return null
+  try {
+    const row = input.requests?.live() ?? null
+    return row === null || row.state !== 'standing' ? null : row.headSha.slice(0, 7)
+  } catch {
+    return null
   }
 }
 
@@ -2398,6 +2433,7 @@ async function liveEffect(
     ...(answers === undefined ? {} : { answers }),
     reviewedHead: job.headSha,
     ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
+    ...(heldByReading(input, p) === null ? {} : { requestStill: true as const }),
     ...(p.heldBy === undefined ? {} : { heldBy: p.heldBy }),
     again: job.asked,
     ...(tookBack ? { tookBack: true as const } : {}),

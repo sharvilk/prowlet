@@ -343,6 +343,8 @@ type Shared = {
   stateNotes: readonly StateNote[]
   /** An approval is held for when running checks pass; only then does the review say that one follows. */
   approvalFollows?: true
+  /** A request for changes of PRowlet's own stays because this review's second reading did not finish. */
+  requestStill?: true
   /** The first approval gate that does not hold, for a review whose decision gave no reason. */
   heldBy?: NotApprovedWhy
   /** How the earlier findings stand; absent when the pull request had none. */
@@ -1192,6 +1194,7 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams,
       stateNotes,
       approvalFollows,
+      requestStill,
       heldBy,
       since,
       team,
@@ -1429,6 +1432,7 @@ function readInput(given: PublishInput): ReadInput | null {
       scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
       ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
+      ...(requestStill === true ? { requestStill: true as const } : {}),
       ...(NOT_APPROVED_WHY.includes(heldBy as NotApprovedWhy)
         ? { heldBy: heldBy as NotApprovedWhy }
         : {}),

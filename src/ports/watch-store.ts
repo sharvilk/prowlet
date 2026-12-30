@@ -1604,6 +1604,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     }
   }
 
+  /** GitHub holds the request, so the record kept before it was sent says so: the finished review's record never came. */
+  const recordRequestSent = (jobId: number, reviewId: number): void => {
+    run(
+      `UPDATE review_records SET posted_kind = 'changes_requested', review_id = ?
+       WHERE job_id = ? AND json_extract(coverage, '$.requestIntent') = 1`,
+      reviewId,
+      jobId,
+    )
+  }
+
   const insertTurn = (
     turn: NewChatTurn,
     day: { max: number; since: number } | null,
@@ -2359,16 +2369,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
         throw new StoreError('a request review id must be a positive integer')
       }
-      return (
-        run(
-          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?
+      return transaction(() => {
+        const stands =
+          run(
+            `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?
            WHERE job_id = ? AND state = 'writing'`,
-          reviewId,
-          now,
-          now,
-          jobId,
-        ) > 0
-      )
+            reviewId,
+            now,
+            now,
+            jobId,
+          ) > 0
+        if (stands) recordRequestSent(jobId, reviewId)
+        return stands
+      })
     },
 
     listLostChangeRequests(since, limit) {
@@ -2390,20 +2403,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
         throw new StoreError('a request review id must be a positive integer')
       }
-      return (
-        run(
-          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
+      return transaction(() => {
+        const stands =
+          run(
+            `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
              settled_at = NULL, settled_why = NULL
            WHERE job_id = ? AND state = 'lost' AND review_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM change_requests o
                WHERE o.repo = change_requests.repo AND o.number = change_requests.number AND o.state IN ('writing', 'standing'))`,
-          reviewId,
-          now,
-          now,
-          jobId,
-        ) > 0
-      )
+            reviewId,
+            now,
+            now,
+            jobId,
+          ) > 0
+        if (stands) recordRequestSent(jobId, reviewId)
+        return stands
+      })
     },
 
     liveChangeRequest(repo, number) {
@@ -2861,15 +2877,20 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkReviewRecord(record)
       transaction(() => {
         // A job that runs again keeps one record, the newest review's: one the owner asked for again, and one queued
-        // again on the same head (for another base branch, or back from the list). For any other job a second record
-        // is refused. A new head is a job of its own.
-        const reviewedAgain =
+        // again on the same head (for another base branch, or back from the list). The record kept before a request for
+        // changes is sent is replaced by the finished review's. For any other job a second record is refused. A new
+        // head is a job of its own.
+        const replaces =
           get(
             'SELECT 1 AS found FROM jobs WHERE id = ? AND (asked > 0 OR revived_at IS NOT NULL)',
             record.jobId,
+          ) !== undefined ||
+          get(
+            `SELECT 1 AS found FROM review_records WHERE job_id = ? AND json_extract(coverage, '$.requestIntent') = 1`,
+            record.jobId,
           ) !== undefined
         run(
-          `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
+          `INSERT ${replaces ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
               posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

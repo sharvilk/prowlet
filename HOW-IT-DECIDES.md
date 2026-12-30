@@ -96,7 +96,12 @@ request is moved to another base branch, which changes what was reviewed.
 ### Asking for changes is off until you ask for it, and rests only on confirmed problems
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
-confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed.
+confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
+and nothing new at that level. **Decided**, for the next release: a second, deeper reading that did not finish takes
+nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Decided**, for
+the next release: closing the pull request without merging does not take it back: a closed pull request cannot
+merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
+`keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss.
 
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 
@@ -337,6 +342,22 @@ comments through four read-only tools.
 **Why off.** It was safe in every test. In three pairs of reviews with and without it, each side found one problem worth
 fixing that nobody had raised, and most of the extra findings repeated what was already said on the pull request. It
 stays an option until a larger comparison says otherwise.
+
+### A pull request whose files cannot be checked out as they are is left to you
+
+**Decided.** It is not reviewed when its files come to more than 2 GiB or 200,000 files,
+when two of its files, or a file and a folder, are one path on your disk (they differ only in case or Unicode form), or
+when the disk cannot store a name. It is not tried again, and you are told. When the files would take more than a third
+of what is free, the review fails like any other failed checkout and says to free some space and ask for it again.
+
+**Why.** A review of one file in place of another could approve code nobody read, and a checkout is bounded.
+
+### A check is only replaced by the same check run again
+
+**Decided.** Two checks of one name both count unless GitHub's facts show they are one job, so a failure is never hidden
+by another job's success.
+
+**Why.** A wrong approval is the worst thing it can do in your name.
 
 ## Cost
 

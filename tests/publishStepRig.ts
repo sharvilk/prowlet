@@ -201,6 +201,8 @@ export type Setup = {
   requestStuck?: boolean | 'throws'
   /** Whether the owner was already told the pull request has more reviews than PRowlet reads. */
   cutToldBefore?: boolean
+  /** Every sentence asked about was already told for this pull request. */
+  toldBefore?: boolean
   /** The owner's dismissals as read right before the request is written; `throws` cannot be read. */
   dismissalsNow?: readonly StoredDismissal[] | 'throws'
   /** What the request call answers; default review 4242. */
@@ -398,7 +400,7 @@ export function build(over: Setup = {}) {
               if (over.requestStuck === 'throws') throw new Error('the ledger cannot be read')
               return over.requestStuck === true
             },
-            reviewsCutToldBefore: () => over.cutToldBefore === true,
+            toldBefore: () => over.cutToldBefore === true || over.toldBefore === true,
             dismissalsNow: () => {
               if (over.dismissalsNow === 'throws') throw new Error('the dismissals cannot be read')
               return over.dismissalsNow ?? []

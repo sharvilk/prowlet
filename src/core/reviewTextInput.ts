@@ -65,6 +65,7 @@ export type TextSource = {
   heldBy?: NotApprovedWhy
   /** An approval is held for when running checks pass, and nothing known now ends it otherwise. */
   approvalFollows?: true
+  requestStill?: true
   findings: PublishFindings
   fixFirst: boolean
   foldNits: boolean
@@ -580,6 +581,7 @@ export function reviewTextInput(
       byNote: since?.noteAside ?? 0,
       cameBack: dismissed.filter((entry) => entry.raised !== undefined),
     },
+    ...(input.requestStill === true ? { requestStill: true as const } : {}),
     notApproved: lead,
     scan: scanOf(input.scanHold),
     hidden:

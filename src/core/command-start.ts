@@ -434,6 +434,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       onNewCommits: rereview.onNewCommits,
       watch: state.config.watch,
       quietMinutes: rereview.quietMinutes,
+      keepReviewDays: rereview.keepReviewDays,
       memory: headMoveMemory,
       leave,
       approval: {

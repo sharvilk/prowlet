@@ -1,6 +1,7 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { failureSentence } from '../../src/core/history.js'
 import type { UsagePause } from '../../src/core/usageLimit.js'
 import { runClearCheck } from '../../src/core/runner.js'
 import { ranWith } from '../fixtures/usageLimit.js'
@@ -1849,6 +1850,31 @@ describe('the circuit breaker', () => {
       Promise.resolve(fail('checkout-failed', 'git fetch exited with code 128'))
     for (let n = 0; n < 3; n++) await r.run('run', '--once')
     assert.ok(store.getState().breaker.until !== null, 'tripped')
+  })
+
+  it('a tree too large to check out never reaches the breaker', async () => {
+    const r = rig()
+    for (const n of [1, 2, 3]) enqueue(n)
+    r.state.reviewer = () =>
+      Promise.resolve(fail('files-too-large', 'the files were not checked out'))
+    for (let n = 0; n < 3; n++) await r.run('run', '--once')
+    assert.equal(store.listJobs(['failed']).length, 3)
+    assert.equal(store.getState().breaker.until, null)
+  })
+
+  it('too little free disk space fails like any other checkout, and says what to do', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(fail('low-disk', 'the files were not checked out'))
+    await r.run('run', '--once')
+    assert.equal(store.listJobs(['queued'])[0]?.attempts, 1)
+    await r.run('run', '--once')
+    await r.run('run', '--once')
+    assert.equal(store.listJobs(['failed'])[0]?.failure, 'engine:low-disk')
+    assert.equal(
+      failureSentence(store.listJobs(['failed'])[0]?.failure ?? null),
+      'not enough free disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`',
+    )
   })
 
   describe('a pass that opened a path outside its checkout', () => {

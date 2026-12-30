@@ -222,6 +222,8 @@ export type KeptCoverage = {
   repoMemory?: RepoMemoryRecord
   /** Where the pre-trust scan hit when it stopped the review: at most five signals (source, code, file, line and character, never the text that matched) and how many there were in all. Absent when the scan did not stop it, and on a record made before this was kept. */
   scan?: ScanStops
+  /** Set on the record kept before a request for changes is sent, so that a death after it leaves what the request rests on; the finished review's record replaces it. */
+  requestIntent?: true
   /** Set when the review ended by being handed to the owner unread, or on a notice that it needs them (a safety-scan hit, text aimed at the model, a failed write): it is no evidence that a problem is gone. */
   handedOver?: true
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
@@ -744,7 +746,8 @@ export type WatchStore = NotificationStore & {
   /**
    * Keeps the record of a finished review and, in the same transaction, makes the pull request's `pull_retention` row
    * if it has none (its `closed_at` stays empty). One record per job: a second record for the same job, or an invalid
-   * one, throws a `StoreError` and writes nothing.
+   * one, throws a `StoreError` and writes nothing. The exceptions replace the record: a job the owner asked to have
+   * reviewed again, and a record kept with `coverage.requestIntent`.
    */
   saveReviewRecord(record: NewReviewRecord): void
   /** Every pull request that has a `pull_retention` row, by repository and number. */

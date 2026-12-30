@@ -344,15 +344,15 @@ describe('checks', () => {
   it('uses the latest result per job: in one suite a newer success replaces an older failure, and the reverse', async () => {
     const recovered = scenario({
       runs: runsOf(
-        run('optional / x', 'completed', 'failure', 1, 15368, 70),
-        run('optional / x', 'completed', 'success', 2, 15368, 70),
+        run('optional / x', 'completed', 'failure', 1, 15368, 70, 'job-x'),
+        run('optional / x', 'completed', 'success', 2, 15368, 70, 'job-x'),
       ),
     })
     assert.equal((await read(recovered)).checks, 'passing')
     const regressed = scenario({
       runs: runsOf(
-        run('optional / x', 'completed', 'success', 2, 15368, 70),
-        run('optional / x', 'completed', 'failure', 3, 15368, 70),
+        run('optional / x', 'completed', 'success', 2, 15368, 70, 'job-x'),
+        run('optional / x', 'completed', 'failure', 3, 15368, 70, 'job-x'),
       ),
     })
     assert.equal((await read(regressed)).checks, 'failing')
