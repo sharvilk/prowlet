@@ -20,7 +20,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review cannot read `~/.claude.json` or the shell start files.
 - A checkout is bounded: a pull request past 2 GiB or 200,000 files is left to you, and one that does not fit the free
-  disk space is tried again.
+  disk space fails, saying to free some space and ask for the review again.
 
 ### Fixed
 
@@ -30,7 +30,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
 - A request for changes that stays because the second, deeper reading did not finish is said to stay, with what ends
   it, on the request, in the Comment and in your notice.
-- A request for changes sent just before the service died is taken back like any other once its problems are fixed.
+- A request for changes sent just before the service died is taken back like any other once its problems are fixed, and
+  its review is not described as unposted.
 - Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
   settled and nothing else at that level is there.
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the

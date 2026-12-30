@@ -57,7 +57,8 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
     "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",
   'files-too-large':
     'the files of this pull request are too large to check out; review it yourself',
-  'low-disk': 'not enough free disk space to check this out',
+  'low-disk':
+    'not enough free disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`',
   'spawn-failed': 'Claude could not be started',
   'pull-unreadable': "the pull request's text could not be read from GitHub for the review",
   'review-md-hit':

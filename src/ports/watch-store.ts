@@ -1599,6 +1599,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     }
   }
 
+  /** GitHub holds the request, so the record kept before it was sent says so: the finished review's record never came. */
+  const recordRequestSent = (jobId: number, reviewId: number): void => {
+    run(
+      `UPDATE review_records SET posted_kind = 'changes_requested', review_id = ?
+       WHERE job_id = ? AND json_extract(coverage, '$.requestIntent') = 1`,
+      reviewId,
+      jobId,
+    )
+  }
+
   const insertTurn = (
     turn: NewChatTurn,
     day: { max: number; since: number } | null,
@@ -2337,16 +2347,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
         throw new StoreError('a request review id must be a positive integer')
       }
-      return (
-        run(
-          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?
+      return transaction(() => {
+        const stands =
+          run(
+            `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?
            WHERE job_id = ? AND state = 'writing'`,
-          reviewId,
-          now,
-          now,
-          jobId,
-        ) > 0
-      )
+            reviewId,
+            now,
+            now,
+            jobId,
+          ) > 0
+        if (stands) recordRequestSent(jobId, reviewId)
+        return stands
+      })
     },
 
     listLostChangeRequests(since, limit) {
@@ -2368,20 +2381,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
         throw new StoreError('a request review id must be a positive integer')
       }
-      return (
-        run(
-          `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
+      return transaction(() => {
+        const stands =
+          run(
+            `UPDATE change_requests SET state = 'standing', review_id = ?, standing_at = ?, next_check_at = ?,
              settled_at = NULL, settled_why = NULL
            WHERE job_id = ? AND state = 'lost' AND review_id IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM change_requests o
                WHERE o.repo = change_requests.repo AND o.number = change_requests.number AND o.state IN ('writing', 'standing'))`,
-          reviewId,
-          now,
-          now,
-          jobId,
-        ) > 0
-      )
+            reviewId,
+            now,
+            now,
+            jobId,
+          ) > 0
+        if (stands) recordRequestSent(jobId, reviewId)
+        return stands
+      })
     },
 
     liveChangeRequest(repo, number) {

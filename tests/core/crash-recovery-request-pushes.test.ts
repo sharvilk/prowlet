@@ -10,6 +10,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
+import { pullDetail } from '../../src/core/pullDetail.js'
+import type { PullDetail } from '../../src/core/pullDetail.js'
+import { reviewLine } from '../../src/core/pullStory.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { nodeHistory } from '../../src/ports/history.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -98,13 +101,19 @@ class Life {
 
   /** The first review's request reaches GitHub and the service dies before anything more is stored; then it starts again. */
   async beginCut(first: Found[]): Promise<void> {
+    await this.die(first)
+    this.b = await boot(this.w, { reviewer: () => panelReview({ kept: first }) })
+    await this.b.start(this.config, 4)
+  }
+
+  /** The same, up to the death: the service is down and nothing has read GitHub since. */
+  async die(first: Found[]): Promise<void> {
     const both = () => panelReview({ kept: first })
     const seed = await boot(this.w, { reviewer: both })
     seed.store.pinRepository('acme/api', '5001', T0)
     enqueue(seed.store)
     await killAt(this.w, 'after-request', this.config, 1, both)
     this.b = await boot(this.w, { reviewer: both })
-    await this.b.start(this.config, 4)
   }
 
   /** A push, and the follow-up review of it. */
@@ -126,12 +135,66 @@ class Life {
     return this.b.store.liveChangeRequest('acme/api', 1)
   }
 
+  /** The one review record kept, and what the pull request page reads from it. */
+  get kept(): { record: ReturnType<WatchStore['listReviewRecords']>[number]; detail: PullDetail } {
+    const records = this.b.store.listReviewRecords('acme/api', 1)
+    assert.equal(records.length, 1)
+    const record = records[0]!
+    const detail = pullDetail({ record, usage: [] })
+    assert.ok(detail)
+    return { record, detail }
+  }
+
   get states(): string[] {
     return this.w.reviews.map((r) => r.state)
   }
 }
 
 const rests = (...found: Found[]): string[] => found.map(keyOf).sort()
+
+describe('the review record around the request write', () => {
+  it('the finished review’s record replaces the one kept before the request', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1])
+    const { record } = life.kept
+    assert.equal(record.coverage.requestIntent, undefined)
+    assert.equal(record.postedKind, 'changes_requested')
+    assert.equal(record.reviewId, life.row?.reviewId)
+  })
+
+  it('a request found standing after the death is not described as not posted', async () => {
+    const life = new Life(APPROVES)
+    await life.beginCut([f1])
+    assert.equal(life.row?.state, 'standing')
+    const { record, detail } = life.kept
+    assert.equal(record.postedKind, 'changes_requested')
+    assert.equal(record.reviewId, life.row?.reviewId)
+    assert.equal(detail.forAuthor, null)
+    assert.equal(reviewLine(detail, false, null), 'Requested changes with 1 finding')
+  })
+
+  it('before GitHub has been read again, the record does not say the request was not posted', async () => {
+    const life = new Life(APPROVES)
+    await life.die([f1])
+    assert.equal(life.row?.state, 'writing')
+    const { detail } = life.kept
+    assert.equal(detail.requestUnconfirmed, true)
+    assert.equal(detail.forAuthor, null)
+    assert.match(reviewLine(detail, false, null), /^May have requested changes/)
+  })
+})
+
+describe('a request given up as lost and then found', () => {
+  it('the record kept before it says it was requested', async () => {
+    const life = new Life(APPROVES)
+    await life.die([f1])
+    const { jobId } = life.row!
+    assert.ok(life.b.store.settleChangeRequest(jobId, 'not_found', T0))
+    assert.ok(life.b.store.adoptLostChangeRequest(jobId, 9000, T0))
+    assert.equal(life.kept.record.postedKind, 'changes_requested')
+    assert.equal(life.kept.record.reviewId, 9000)
+  })
+})
 
 describe('a request whose problems are fixed over several pushes', () => {
   it('the service died just after the request was sent: a later fix still takes it back', async () => {

@@ -338,7 +338,7 @@ stays an option until a larger comparison says otherwise.
 **Decided.** It is not reviewed when its files come to more than 2 GiB or 200,000 files,
 when two of its files, or a file and a folder, are one path on your disk (they differ only in case or Unicode form), or
 when the disk cannot store a name. It is not tried again, and you are told. When the files would take more than a third
-of what is free, that is said as not enough free disk space, and the review is tried again like any other failure.
+of what is free, the review fails like any other failed checkout and says to free some space and ask for it again.
 
 **Why.** A review of one file in place of another could approve code nobody read, and a checkout is bounded.
 

@@ -4291,7 +4291,10 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 **The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
 the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
 finished review's record replaces it. A death after the send therefore leaves both the row, which the pass reconciles,
-and the findings a later review needs to show them fixed.
+and the findings a later review needs to show them fixed. Once GitHub is found to hold the request, that record says
+`changes_requested` with the review's id (`recordChangeRequest` and `adoptLostChangeRequest` write it in the ledger's own
+transaction). Until then nothing calls the review unposted: the page's detail has `requestUnconfirmed`, no text for the
+author and no "the author has not seen it", and says PRowlet may have requested changes.
 
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later

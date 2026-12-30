@@ -382,6 +382,10 @@ whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKin
                          INSERT OR IGNORE pull_retention  closed_at and checked_at stay empty
 ```
 
+One more record is replaced: the one kept before a request for changes is sent (`coverage.requestIntent`, `posted_kind`
+`nothing`), by the finished review's. If that never comes, `recordChangeRequest` or `adoptLostChangeRequest` sets its
+`posted_kind` to `changes_requested` and its `review_id`, in the ledger write's transaction.
+
 `review_records` has one row per reviewed job, keyed by `job_id` (so one head, one review, one record) and indexed by
 `(repo, number, created_at, job_id)`:
 
@@ -1393,7 +1397,8 @@ anything is written the sizes and the number of files are added up. More than 2 
 200,000 files (`CHECKOUT_MAX_FILES`) ends the review as `files-too-large`: one needs-you notice ("the files of this pull
 request are too large to check out; review it yourself"), no retry, the breaker untouched. Files that fit those limits
 but would take more than a third of what is free on the temporary folder's volume end it as `low-disk` ("not enough free
-disk space to check this out"): that is the machine's state, so it is tried again like any other failure. A partial
+disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`"): that is the machine's state,
+so it is handled like any other failed checkout (its tries, then the circuit breaker). A partial
 checkout counts only the files it writes.
 
 A name whose bytes are not UTF-8 ends it as `unreadable-tree`; `ls-tree` is asked with `core.quotepath` on, so the bytes

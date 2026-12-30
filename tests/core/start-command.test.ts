@@ -1862,7 +1862,7 @@ describe('the circuit breaker', () => {
     assert.equal(store.getState().breaker.until, null)
   })
 
-  it('too little free disk space is tried again like any other failure, and said in its own words', async () => {
+  it('too little free disk space fails like any other checkout, and says what to do', async () => {
     const r = rig()
     enqueue(1)
     r.state.reviewer = () => Promise.resolve(fail('low-disk', 'the files were not checked out'))
@@ -1873,7 +1873,7 @@ describe('the circuit breaker', () => {
     assert.equal(store.listJobs(['failed'])[0]?.failure, 'engine:low-disk')
     assert.equal(
       failureSentence(store.listJobs(['failed'])[0]?.failure ?? null),
-      'not enough free disk space to check this out',
+      'not enough free disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`',
     )
   })
 
