@@ -18,6 +18,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - CI and releases install dependencies with their install scripts off.
 - A release counts a CI check on its commit only when GitHub Actions posted it.
 - A release is also stopped by a private key header, or a token of more kinds, in any file of the package.
+- A JPEG or PNG in the repository that carries metadata (Exif, XMP, IPTC, a comment, a text chunk) fails the leak scan.
 
 ### Changed
 

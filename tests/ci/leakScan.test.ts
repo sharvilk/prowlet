@@ -101,6 +101,30 @@ describe('the tracked-tree leak scan', () => {
     assert.match(out.report, /ok, 2 files/)
   })
 
+  it('refuses a picture that carries metadata, with needles or without, and never prints what it holds', async () => {
+    const comment = Buffer.from('taken at zz-secret-place')
+    const head = Buffer.from([0xff, 0xfe, 0, comment.length + 2])
+    const stamped = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      head,
+      comment,
+      Buffer.from([0xff, 0xd9]),
+    ])
+    write('a.txt', 'clean\n')
+    writeFileSync(join(tree, 'clean.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+    writeFileSync(join(tree, 'photo.jpg'), stamped)
+    await track()
+    for (const env of [{ LEAK_SCAN_EXTRA: NEEDLES }, { REQUIRE_NEEDLES: 'false' }]) {
+      const out = await scan(env)
+      assert.equal(out.code, 1, out.report)
+      assert.match(out.report, /leak-scan: photo\.jpg holds a comment\n/)
+      assert.doesNotMatch(out.report, /secret-place|clean\.jpg/)
+    }
+    rmSync(join(tree, 'photo.jpg'))
+    await track()
+    assert.equal((await scan({ LEAK_SCAN_EXTRA: NEEDLES })).code, 0, 'control: the clean one')
+  })
+
   it('walks a folder that is not a repository, skipping node_modules, dist and the needle file', async () => {
     write('src/a.ts', 'clean\n')
     write('node_modules/x/index.js', 'zz-needle\n')

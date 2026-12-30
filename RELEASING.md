@@ -100,7 +100,7 @@ Each of these stops the run before anything reaches npm:
 | Check | Where |
 | --- | --- |
 | The tag is `v` plus the version in `package.json`, and the tagged commit is on `main` | verify |
-| Every tracked file is free of the private needles (`scripts/leak-scan.mjs --require-needles`) | verify |
+| Every tracked file is free of the private needles, and no tracked JPEG or PNG carries metadata (`scripts/leak-scan.mjs --require-needles`) | verify |
 | Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, as the two halves of `pnpm stage`: `pnpm check` runs without the secret, only the staging gate has it |
 | `CHANGELOG.md` has a non-empty section for the version | verify |
 | The `release` environment has the owner as its only required reviewer, "Prevent self-review" off, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed, and the approval is the only human step) | release-gate, which publish needs |
@@ -233,6 +233,7 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `the tagged commit is not on main` | The tag was pushed on a branch. Tag the merge commit on `main`. |
 | `package-gate: needles: no private leak needles configured` | The `LEAK_SCAN_EXTRA` secret is empty or missing. Set it (or, for a local `pnpm stage`, create the gitignored `.leak-needles`). |
 | `leak-scan: <path>:<line> matches a private needle` | A tracked file holds a private string. Reword it; never loosen the scan. |
+| `leak-scan: <path> holds <kind of part>` | A picture carries metadata or bytes that are not the picture. Save it again without them and commit that. |
 | `package-gate: leak: ...` | A planning id, a private pointer or the owner's name is in a file that would ship (the name is allowed only in `LICENSE`, `NOTICE` and the `author` field). Reword it; do not loosen the gate. |
 | `changelog-section: no "## [<version>]" section` or `... is empty` | `CHANGELOG.md` has no notes for the version. Fix it through a pull request and tag again. |
 | `the artifact is not exactly the tarball listed in SHA256SUMS` | The artifact was altered or has a stray file. Re-run the whole workflow. |

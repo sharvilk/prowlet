@@ -15,10 +15,13 @@
 //
 // The needles are LEAK_SCAN_EXTRA (a repository secret in CI), else the gitignored `.leak-needles` in the folder.
 // A symlink is scanned as its target text and its path, and one whose target is absolute or outside the folder is a
-// finding. Binary files (a NUL byte in the first 8000 bytes) and
-// untracked files are skipped. A file that cannot be read is a failure, and so is a folder with no files at all.
+// finding. The needles are not searched in binary files (a NUL byte in the first 8000 bytes), and untracked files are
+// skipped. A JPEG or PNG that carries anything besides its picture (Exif, XMP, IPTC, a comment, a text chunk) is a
+// finding, with or without needles: see picture-metadata.mjs. A file that cannot be read is a failure, and so is a
+// folder with no files at all.
 //
-// Exit 0 clean (or no needles and none required); 1 a finding or an unreadable file; 2 a usage error, required
+// Exit 0 clean (the needles not compared when there are none and none are required); 1 a finding or an unreadable
+// file; 2 a usage error, required
 // needles that are absent, or nothing to scan.
 
 import { execFileSync } from 'node:child_process'
@@ -27,6 +30,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 import { loadNeedles, needleMatcher } from './package-gate.mjs'
+import { pictureMetadata } from './picture-metadata.mjs'
 
 const SKIP_FOLDERS = new Set([
   '.git',
@@ -80,19 +84,11 @@ function listFiles(folder) {
  */
 export function scanTree({ folder, env, requireNeedles }) {
   const needles = loadNeedles(env, folder)
-  if (needles.length === 0) {
-    if (requireNeedles) {
-      return {
-        code: 2,
-        lines: [
-          'leak-scan: no private needles configured: set LEAK_SCAN_EXTRA or create .leak-needles',
-        ],
-      }
-    }
+  if (needles.length === 0 && requireNeedles) {
     return {
-      code: 0,
+      code: 2,
       lines: [
-        '::notice::leak-scan: no private needles available (a fork or a bot pull request), nothing to compare with',
+        'leak-scan: no private needles configured: set LEAK_SCAN_EXTRA or create .leak-needles',
       ],
     }
   }
@@ -102,7 +98,8 @@ export function scanTree({ folder, env, requireNeedles }) {
   let hidden = 0
   for (const path of listFiles(folder)) {
     const full = join(folder, path)
-    let text
+    let text = null
+    let metadata = []
     try {
       if (lstatSync(full).isSymbolicLink()) {
         // A link is read as its target text. One that points at an absolute path or out of the tree is a finding:
@@ -117,16 +114,17 @@ export function scanTree({ folder, env, requireNeedles }) {
         text = readlinkSync(full)
       } else {
         const bytes = readFileSync(full)
-        if (bytes.subarray(0, 8000).includes(0)) continue
-        text = bytes.toString('utf8')
+        metadata = pictureMetadata(bytes) ?? []
+        if (!bytes.subarray(0, 8000).includes(0)) text = bytes.toString('utf8')
+        else if (metadata.length === 0) continue
       }
     } catch {
       // Never print the path here: it may be the thing that matches.
       lines.push('leak-scan: a tracked file could not be read')
       continue
     }
-    scanned += 1
-    const hits = matcher(path, text)
+    if (text !== null) scanned += 1
+    const hits = matcher(path, text ?? '')
     // A path that holds a needle is never printed, in this finding or in the line findings of the file.
     let shown = path
     if (hits.pathHits > 0) {
@@ -136,6 +134,15 @@ export function scanTree({ folder, env, requireNeedles }) {
     }
     for (const line of hits.lines)
       lines.push(`leak-scan: ${shown}:${line} matches a private needle`)
+    for (const kind of metadata) lines.push(`leak-scan: ${shown} holds ${kind}`)
+  }
+  if (needles.length === 0 && lines.length === 0) {
+    return {
+      code: 0,
+      lines: [
+        '::notice::leak-scan: no private needles available (a fork or a bot pull request), nothing to compare with',
+      ],
+    }
   }
   if (scanned === 0 && lines.length === 0) {
     return { code: 2, lines: ['leak-scan: no files to scan, so nothing was checked'] }
