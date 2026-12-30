@@ -12,6 +12,7 @@ import {
 } from '../../src/core/changeRequest.js'
 import type { Candidate, RequestLevels } from '../../src/core/changeRequest.js'
 import {
+  asksInRecord,
   decideRequestStep,
   requestStandingFromPanel,
   requestStandingFromRecord,
@@ -397,6 +398,10 @@ describe('a risk the title or description names as accepted makes no request', (
     const accepted = kept('A', { acceptedInText: ACCEPTED })
     assert.deepEqual(stored(9, accepted), { open: 1, fixed: 0 })
     const beside = kept('B', { acceptedInText: ACCEPTED })
-    assert.deepEqual(stored(9, kept('A', { mustFix: NO }), beside), { open: 1, fixed: 0 })
+    // one beside it does not stop the listed problem being one that can follow; the request still stands, for it asks
+    const findings = [kept('A', { mustFix: NO }), beside]
+    assert.deepEqual(stored(9, ...findings), { open: 0, fixed: 0, later: 1 })
+    const record = { jobId: 9, findings, gate: 'REVISE', lenses: [] } as never
+    assert.equal(asksInRecord(record, [], null, DEFAULT_REQUEST_LEVELS), true)
   })
 })

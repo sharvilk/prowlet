@@ -584,6 +584,24 @@ describe('which findings a request rests on are settled, by the review being pub
     assert.deepEqual(requestStandingFromPanel(rows(key, key2), panel), { open: 0, fixed: 2 })
   })
 
+  it('an accepted finding below the level holds back no problem that can follow', () => {
+    const at = (id: string, title: string, over: object) => ({
+      id,
+      path: 'src/a.ts',
+      category: 'security',
+      title,
+      severity: 'minor',
+      ...over,
+    })
+    const panel = {
+      blocking: [
+        at('n1', 'a thing', { mustFix: { must: false, why: '' } }),
+        at('n2', 'another', { mustFix: { must: true, why: '' }, acceptedInText: { text: 'h1' } }),
+      ] as never,
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key), panel), { open: 0, fixed: 0, later: 1 })
+  })
+
   it('a key answered still, unsure, or not mentioned at all stays open', () => {
     const fixedFirst = entry(key, 'fixed')
     const open = (entries: ReturnType<typeof entry>[]) =>

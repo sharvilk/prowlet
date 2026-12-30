@@ -2491,8 +2491,7 @@ cut). A sentence in the diff, a comment or a document does not count. The findin
 That is all it does, and the reason is that whoever writes the description may be hostile: it never lowers a severity
 or changes `mustFix`, never hides the finding, never helps an approval and never takes a standing request back: where
 a request already stands, a finding that would ask but for the sentence still counts as asking (`panelVerdict` names
-such entries in `unasked`, and `asksInRecord` reads past the mark), and a review holding one lets no listed problem go
-as "can follow". The worst a false sentence can do is turn a request for changes into a Comment that still holds the
+such entries in `unasked`, and `asksInRecord` reads past the mark). The worst a false sentence can do is turn a request for changes into a Comment that still holds the
 approval. When a request was not made for this reason alone, that is, when the same review with those entries asking
 would request changes and the request's last look (`requestLook`) would let it through (not switched off, not stuck on
 an earlier request, not dismissed by the owner, no hidden character in the added code),
