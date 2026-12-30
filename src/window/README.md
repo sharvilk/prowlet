@@ -152,8 +152,9 @@ a key will move, and each screen moved differently, so there is one rule for all
 - **Focus is never under what sticks.** `fitStuck` measures the table heads or the tabs and the writing field; `main`
   keeps the top clear with `scroll-padding`, and what the field covers keeps clear of it with `scroll-margin`. The
   conversation is not a tab stop of its own.
-- **Keys.** With focus on the screen's title or nowhere, the arrows, Page Up and Down, Space, Home and End move the
-  page (`scrollKey`).
+- **Keys.** With focus on the screen's title, nowhere, or on a control around the page (Refresh, the owl, the side
+  menu), the arrows, Page Up and Down, Space, Home and End move the page (`scrollKey`). A field, a dialog and an open
+  menu keep their keys, and Space on a button presses it.
 - **Scrollbar room.** `app.js` measures it into `--gutter`, so the top bar, banner and status bar end where the
   content does.
 - **The check.** The flow `one scroll for the whole page` (`tests/window/flows/scrollFlows.ts`) opens every screen and

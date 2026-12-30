@@ -1461,12 +1461,18 @@ window.addEventListener('resize', fitNamesSoon)
 window.addEventListener('resize', fitGutter)
 window.addEventListener('resize', fitPreview)
 fitGutter()
-// The page's keys move `main` from the moment a screen opens, when focus is on its title (in the top bar) or nowhere.
+// Where a key keeps its own meaning: a field, a dialog, a menu that is open, and the page part, which the browser
+// scrolls itself.
+const KEEPS_KEYS =
+  '#screen, input, textarea, select, dialog, .menu-pop, .owl-panel, .side.lists-open #side-lists'
+// The page's keys move `main` from the moment a screen opens, when focus is on its title or nowhere, and from the
+// controls around it (Refresh, the owl, the side menu).
 document.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
   const at = event.target
-  const nowhere = at === document.body || at === document.documentElement
-  if (!nowhere && !(at instanceof window.HTMLHeadingElement && !screen.contains(at))) return
+  if (!(at instanceof window.Element) || at.closest(KEEPS_KEYS) !== null) return
+  // space presses a button
+  if (event.key === ' ' && at.closest('button, summary') !== null) return
   const by = scrollKey(event.key, event.shiftKey, screen.clientHeight)
   if (by === null) return
   event.preventDefault()

@@ -496,6 +496,107 @@ export function scrollFlows(flow: Register): void {
           `((i) => { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })(document.querySelector('#ask-input'))`,
         )
       })
+      await step(
+        'the page keys move the page from Refresh, the owl and the side menu',
+        async () => {
+          await page.viewport(1280, 700)
+          const top = `Math.round(document.getElementById('screen').scrollTop)`
+          for (const on of ['#refresh', '#owl summary', '#side nav a[data-screen="activity"]']) {
+            await show(page, '#/usage')
+            await show(page, '#/activity')
+            await page.eval(`document.querySelector(${JSON.stringify(on)}).focus()`)
+            for (const [key, code] of [
+              ['PageDown', 34],
+              ['ArrowDown', 40],
+              ['End', 35],
+            ] as const) {
+              const before = await page.eval<number>(top)
+              const base = { key, code: key, windowsVirtualKeyCode: code }
+              await page.send('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' })
+              await page.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
+              await sleep(400)
+              assert.ok((await page.eval<number>(top)) > before, `${key} on ${on} moves the page`)
+            }
+            // space presses a button and the owl; on a link it moves the page
+            await page.eval(`document.getElementById('screen').scrollTop = 0`)
+            await page.press(' ')
+            await sleep(300)
+            const moved = (await page.eval<number>(top)) > 0
+            assert.equal(moved, on.startsWith('#side'), `space on ${on}`)
+            await page.eval(`document.getElementById('owl').open = false`)
+          }
+        },
+      )
+      await step(
+        'the side menu keeps its width, and shows the row of the screen that opens',
+        async () => {
+          const rows = `(() => {
+          const row = document.querySelector('#side nav a[data-screen="activity"]').getBoundingClientRect()
+          return [Math.round(row.left), Math.round(row.width), Math.round(document.getElementById('screen').getBoundingClientRect().left)]
+        })()`
+          await page.viewport(1440, 900)
+          await show(page, '#/usage')
+          await show(page, '#/')
+          const tall = await page.eval<number[]>(rows)
+          await page.viewport(1440, 420)
+          await sleep(200)
+          assert.ok(
+            await page.eval<boolean>(
+              `((s) => s.scrollHeight > s.clientHeight)(document.getElementById('side'))`,
+            ),
+            'the menu scrolls',
+          )
+          assert.deepEqual(await page.eval<number[]>(rows), tall)
+          for (const hash of ['#/posted/failed', '#/needs-you/repo/acme/api', '#/']) {
+            await show(page, hash)
+            const out = await page.eval<number>(`(() => {
+            const side = document.getElementById('side').getBoundingClientRect()
+            const row = document.querySelector('#side [aria-current="page"]').getBoundingClientRect()
+            return Math.round(Math.max(side.top - row.top, row.bottom - side.bottom, 0))
+          })()`)
+            assert.equal(out, 0, `${hash}: ${out} px of its row are outside the menu`)
+          }
+        },
+      )
+      await step('at 200% of a small window nothing scrolls but the page part', async () => {
+        await page.viewport(420, 300)
+        await show(page, '#/activity')
+        await page.press('k', { meta: true })
+        await page.waitFor("document.getElementById('palette').open", 'the search')
+        assert.deepEqual(await page.eval<string[]>(PROBLEMS_OF_SCROLL), [])
+        await page.press('Escape')
+        await full.stopListening()
+        await page.click('#refresh')
+        await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+        await sleep(300)
+        const sizes = `[document.scrollingElement.scrollHeight - innerHeight, document.getElementById('screen').clientHeight]`
+        const [over, room] = await page.eval<number[]>(sizes)
+        await page.shot('scroll-banner-200')
+        await full.startListening()
+        await page.click('#refresh')
+        await page.waitFor("document.getElementById('banner').hidden", 'the page back')
+        assert.ok(over! <= 0, `the window scrolls by ${over} px`)
+        assert.ok(room! >= 80, `the page part has ${room} px`)
+      })
+      await step('Back to a pull request left on Ask shows one tab at its own place', async () => {
+        await page.viewport(1280, 700)
+        await show(page, '#/')
+        await show(page, pull(SCROLL_PULLS.asked))
+        await page.clickText('#screen [role=tab]', 'Ask')
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('12. Why can')",
+          'the conversation',
+        )
+        await page.eval(`document.getElementById('screen').scrollTop = 700`)
+        await show(page, '#/usage')
+        await page.eval('history.back()')
+        await page.waitFor("!!document.querySelector('#screen [role=tablist]')", 'the pull request')
+        await sleep(600)
+        const [tab_, top] = await page.eval<[string, number]>(
+          `[document.querySelector('#screen [role=tab][aria-selected=true]').dataset.tab, Math.round(document.getElementById('screen').scrollTop)]`,
+        )
+        assert.ok(tab_ === 'ask' ? top === 700 : top === 0, `the ${tab_} tab at ${top}`)
+      })
       await step('a live update moves neither the page nor the side column', async () => {
         let ahead = 0
         let rows = 0
