@@ -8824,6 +8824,14 @@ warning in place of the file. The stream says so in one or both of two places, a
 Both sentences are believed only at the very start of a result. Every line of a file follows its line number, so a file
 that holds one of them changes nothing. `shown` 0 also means the Read opened nothing.
 
+**A Read that did not return the file's lines** counts for none of them, though it still opens the file (so a question
+about it can be answered "it can follow"). The call is marked `noLines`, which a kept pass stores, when the line's
+structured `tool_use_result` is there and its `type` is not `text`. And no Read of a `.ipynb` or `.pdf` file counts for
+a line, whatever its result says (`noReadCanCover`, `coverage.ts`): for a notebook Claude Code ignores `offset` and
+`limit`, returns the cells and leaves out large outputs and all metadata. Such a file with a changed line stays unread,
+the review says so as for any unread file, the top-up and the read pass do not ask for it, and a top-up that reads for
+an approval does not run, since none can come. A rename that changed no line is covered by opening the file.
+
 The proof does not change: a changed line counts only when a successful Read returned it, so a window that fails (a
 window of very long lines can still be too large) leaves the file unread. The top-up, when it reads for an approval,
 counts on the read pass only for a file that pass would really be given (`readPassTakes`), not for every document or

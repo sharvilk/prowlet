@@ -99,6 +99,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   entities, percent signs or escapes. Claude Code can show a review that address. Other people's addresses are left as they are.
 - A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
   the lines that came back count.
+- A changed line in a notebook (`.ipynb`) or a PDF never counts as read, and neither does any answer to a Read that is
+  not the file's own lines. Claude Code returns a notebook as cells and leaves part of it out, so a review that changed
+  one says it was not read in full.
 
 ## [0.1.0-beta.30] - 2026-12-29
 

@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import { computeCoverage, filesRead } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { parseStream } from '../../src/core/streamRun.js'
+import { topUpTargets } from '../../src/core/topUp.js'
 
 const ROOT = '/tmp/prowlet-ab12'
 const line = (o: unknown): string => JSON.stringify(o)
@@ -122,5 +123,116 @@ describe('a Read that returned part of a file', () => {
     }
     const whole = { type: 'text', file: { content: BANNER(5), numLines: 1500, startLine: 1 } }
     assert.equal(read(1400, `1\t${BANNER(5)}`, whole).covered, true)
+  })
+})
+
+/**
+ * What Claude Code 2.1.331 wrote for a Read of a notebook with `offset: 200, limit: 50`, shortened and with invented
+ * content: the offset and limit are ignored, cells come back, and large outputs and all metadata are left out.
+ */
+const CELL =
+  '<cell id="a">total = compute()\nprint(total)\n</cell id="a">\n\nOutputs are too large to include.'
+const NOTEBOOK = {
+  type: 'notebook',
+  file: {
+    filePath: `${ROOT}/report.ipynb`,
+    cells: [{ cellType: 'code', source: 'total = compute()\nprint(total)\n', cell_id: 'a' }],
+  },
+}
+
+/** A Read of `name`, answered with `output`, and the coverage of a change to it at `at` (none: a rename). */
+function readFile(name: string, output: unknown, at: number | null) {
+  const stdout = [
+    line({
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 't1',
+            name: 'Read',
+            input: { file_path: `${ROOT}/${name}`, offset: 200, limit: 50 },
+          },
+        ],
+      },
+    }),
+    line({
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: CELL }] },
+        ],
+      },
+      ...(output === undefined ? {} : { tool_use_result: output }),
+    }),
+    line({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'hi',
+      total_cost_usd: 0.1,
+    }),
+  ].join('\n')
+  const parsed = parseStream({
+    exit: { code: 0, signal: null },
+    stdout,
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    killed: false,
+    truncated: false,
+  })
+  assert.ok(parsed.ok)
+  const header =
+    at === null
+      ? [
+          `diff --git a/old-${name} b/${name}`,
+          'similarity index 100%',
+          `rename from old-${name}`,
+          `rename to ${name}`,
+        ]
+      : [
+          `diff --git a/${name} b/${name}`,
+          `--- a/${name}`,
+          `+++ b/${name}`,
+          `@@ -${at},1 +${at},1 @@`,
+          '-old',
+          '+new',
+        ]
+  const coverage = computeCoverage({
+    changedPaths: [name],
+    diff: parseDiff([...header, ''].join('\n')),
+    toolCalls: parsed.value.toolCalls,
+    root: ROOT,
+  })
+  return {
+    covered: coverage.filesCovered.length === 1,
+    partial: coverage.filesPartial.length === 1,
+    opened: filesRead(parsed.value.toolCalls, ROOT).size === 1,
+    noRead: coverage.noRead,
+    asked: topUpTargets(coverage).map((target) => target.path),
+  }
+}
+
+const OPENED_ONLY = { covered: false, partial: true, opened: true, noRead: false }
+
+describe('a Read that did not return the lines of the file', () => {
+  it('counts none of them for a structured result that is not text', () => {
+    for (const output of [NOTEBOOK, { type: 'file_unchanged' }, { type: 'parts' }, {}, 'words']) {
+      assert.deepEqual(readFile('a.ts', output, 210), { ...OPENED_ONLY, asked: ['a.ts'] })
+    }
+  })
+
+  it('counts none for a notebook or a PDF by its name, and does not ask for it again', () => {
+    for (const name of ['report.ipynb', 'paper.PDF']) {
+      for (const output of [NOTEBOOK, undefined, { type: 'text', file: { numLines: 50 } }]) {
+        assert.deepEqual(readFile(name, output, 210), { ...OPENED_ONLY, asked: [] })
+      }
+    }
+  })
+
+  it('still covers a rename that changed no line', () => {
+    const moved = readFile('report.ipynb', NOTEBOOK, null)
+    assert.deepEqual([moved.covered, moved.opened, moved.asked], [true, true, []])
   })
 })

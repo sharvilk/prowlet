@@ -58,7 +58,7 @@ import type { PullEnd } from './headWatch.js'
 import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
-import { computeCoverage, filesRead } from './coverage.js'
+import { computeCoverage, filesRead, noReadCanCover } from './coverage.js'
 import { toolLabel } from './refusedTools.js'
 import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
@@ -1558,7 +1558,9 @@ async function runPasses(
     !found.some(({ lens, findings }) =>
       findings.some((finding) => surelyHolds(lens, finding.severity)),
     ) &&
-    !coverageOf(coverageCalls).required.some((file) => file.unreadable !== undefined)
+    !coverageOf(coverageCalls).required.some(
+      (file) => file.unreadable !== undefined || noReadCanCover(file),
+    )
   /** Asked before every pass of the top-up: what it opened could change nothing. */
   const readingGainsNothing = async (): Promise<boolean> =>
     mode === 'never' ||

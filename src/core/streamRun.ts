@@ -93,6 +93,8 @@ export type ToolCall = {
    * that can be counted. Only set then.
    */
   shown?: number
+  /** A Read that opened the file and returned none of its lines: it counts for no changed line. */
+  noLines?: true
   /**
    * A call to a name that is no tool (`json`), which Claude Code answered with "No such tool available". Not
    * forbidden and not refused: it is only counted. Only set when true.
@@ -133,14 +135,20 @@ function bannerLines(banner: string): number {
   return Number(SHOWN_LINES.exec(banner)?.[1] ?? 0)
 }
 
+/** What a Read returned of what it was asked for; `'none'` when it succeeded and showed no line of the file. */
+type Shown = number | 'none' | null
+
 /**
- * How many lines a Read returned when Claude Code says it returned less than it was asked for, else null. Two places
- * say so: the line's structured `tool_use_result`, and the very start of the result's text. A file's own text never
- * stands at that start, since every line of it follows its line number, so a file that holds these words says nothing.
+ * How many lines a Read returned when Claude Code says it returned less than it was asked for, `'none'` when its
+ * answer is not the file's lines at all (a structured `tool_use_result` of another type than `text`, such as a
+ * notebook's cells), else null. Two places say that less came back: the structured result, and the very start of
+ * the result's text. A file's own text never stands at that start, since every line of it follows its line number,
+ * so a file that holds these words says nothing.
  */
-function linesShown(content: unknown, output: unknown): number | null {
+function linesShown(content: unknown, output: unknown): Shown {
   const text = resultText(content)
   if (text.startsWith(PAST_THE_END)) return 0
+  if (output !== undefined && !(isRecord(output) && output.type === 'text')) return 'none'
   const said: number[] = []
   if (text.startsWith(PARTIAL_VIEW)) said.push(bannerLines(text.split('\n', 1)[0] as string))
   const file = isRecord(output) && isRecord(output.file) ? output.file : null
@@ -414,7 +422,8 @@ function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamR
         }
         call.ok = block.is_error !== true
         const shown = call.tool === 'Read' ? linesShown(block.content, line.tool_use_result) : null
-        if (shown !== null) call.shown = shown
+        if (shown === 'none') call.noLines = true
+        else if (shown !== null) call.shown = shown
         markSlip(call, names[at as number], block)
       }
     }

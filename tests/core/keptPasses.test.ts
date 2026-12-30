@@ -523,6 +523,7 @@ describe('what a kept pass gives back', () => {
       call('a/odd.ts', { ok: null, invalidWindow: true }),
       call('a/long.ts', { shown: 620 }),
       call('a/past.ts', { shown: 0 }),
+      call('a/cells.ts', { noLines: true }),
       { tool: 'git_log', path: null, offset: null, limit: null, ok: true, lookup: true as const },
     ]
     assert.deepEqual((await again(calls))?.toolCalls, calls)

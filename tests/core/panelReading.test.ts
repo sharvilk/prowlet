@@ -864,6 +864,22 @@ describe('the read pass: a file one Read cannot return whole', () => {
     }
   })
 
+  it('asks no top-up for a changed notebook, nor for others once no approval can come', async () => {
+    const notebook: File = { path: 'report.ipynb', count: 3, from: 9 }
+    const settings: File = { path: 'config/settings.json' }
+    const top = streamOf([reads('config/settings.json')[0] as Step])
+    const passes = async (topup: 'always' | 'for_approval', files: File[]): Promise<string[]> => {
+      const { calls, result } = await run({ lens: LENS, topup: top }, files, { topup })
+      assert.ok(unread(panelOf(result)) >= 1)
+      return calls.filter((call) => call.prompt.includes(TOPUP_MARK)).map((call) => call.prompt)
+    }
+    assert.deepEqual(await passes('always', [SRC, notebook]), [])
+    const asked = await passes('always', [SRC, notebook, settings])
+    assert.equal(asked.length, 1)
+    assert.doesNotMatch(asked[0] as string, /"path": ?"report\.ipynb"/)
+    assert.deepEqual(await passes('for_approval', [SRC, notebook, settings]), [])
+  })
+
   it('counts no file as readable after the top-up unless the pass will really be given it', async () => {
     // one more document than the top-up's passes can hold
     const many: File[] = Array.from(
