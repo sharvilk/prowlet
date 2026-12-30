@@ -348,6 +348,8 @@ type Shared = {
   approvalFollows?: true
   /** A request for changes of PRowlet's own stays because this review's second reading did not finish. */
   requestStill?: true
+  /** A request for changes of PRowlet's own stands on the pull request, whatever this review would ask for. */
+  requestOpen?: true
   /** The first approval gate that does not hold, for a review whose decision gave no reason. */
   heldBy?: NotApprovedWhy
   /** How the earlier findings stand; absent when the pull request had none. */
@@ -1195,6 +1197,7 @@ function readInput(given: PublishInput): ReadInput | null {
       stateNotes,
       approvalFollows,
       requestStill,
+      requestOpen,
       heldBy,
       since,
       team,
@@ -1433,6 +1436,7 @@ function readInput(given: PublishInput): ReadInput | null {
       stateNotes: notes,
       ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
       ...(requestStill === true ? { requestStill: true as const } : {}),
+      ...(requestOpen === true ? { requestOpen: true as const } : {}),
       ...(NOT_APPROVED_WHY.includes(heldBy as NotApprovedWhy)
         ? { heldBy: heldBy as NotApprovedWhy }
         : {}),

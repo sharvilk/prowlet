@@ -456,6 +456,22 @@ describe('the ledger', () => {
     assert.equal(step.requested, undefined)
   })
 
+  it('is said in the Comment also when this review would ask for nothing', async () => {
+    const SAID = /PRowlet's own request for changes on this pull request still stands/g
+    for (const outcome of [outcomeOf({ kept: [major()] }), outcomeOf({ kept: [nit()] })]) {
+      const t = build({ ...ASKS, outcome, requestRow: ROW })
+      await t.step()
+      assert.deepEqual([t.w.changed(), t.w.approved()], [[], []])
+      assert.equal(t.w.commented()[0]?.body?.match(SAID)?.length, 1, t.w.commented()[0]?.body)
+    }
+    // control: with no request, or one not yet confirmed, the same review says nothing of one
+    for (const requestRow of [null, { ...ROW, state: 'writing' as const, reviewId: null }]) {
+      const t = build({ ...ASKS, outcome: outcomeOf({ kept: [major()] }), requestRow })
+      await t.step()
+      assert.doesNotMatch(t.w.commented()[0]?.body ?? '', SAID)
+    }
+  })
+
   it('a row still being written claims nothing and asks for nothing', async () => {
     const t = build({ ...ASKS, requestRow: { ...ROW, state: 'writing', reviewId: null } })
     await t.step()

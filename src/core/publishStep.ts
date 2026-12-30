@@ -2236,6 +2236,15 @@ function heldByReading(input: PublishStepInput, p: Plan): string | null {
   }
 }
 
+/** Whether a request for changes of PRowlet's own stands, by the ledger; one still being written, or a ledger that cannot be read, claims nothing. */
+function requestIsStanding(input: PublishStepInput): boolean {
+  try {
+    return input.requests?.live()?.state === 'standing'
+  } catch {
+    return false
+  }
+}
+
 /** What the owner is told when a Comment says PRowlet's request for changes still stands: the commit it was made at and how many problems still ask for it. */
 function standsSummary(input: PublishStepInput, p: Plan): string {
   let from = ''
@@ -2549,6 +2558,7 @@ async function liveEffect(
     reviewedHead: job.headSha,
     ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
     ...(heldByReading(input, p) === null ? {} : { requestStill: true as const }),
+    ...(requestIsStanding(input) ? { requestOpen: true as const } : {}),
     ...(p.heldBy === undefined ? {} : { heldBy: p.heldBy }),
     again: job.asked,
     ...(tookBack === false ? {} : { tookBack: tookBack === 'gone' ? (true as const) : tookBack }),

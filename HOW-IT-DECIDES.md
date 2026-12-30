@@ -129,6 +129,9 @@ none is made. One that already stands lets a problem go on this ground only when
 follow, after a change if it had answered otherwise. **Why.** A confirmed problem that can wait is worth a comment, not
 a stop.
 
+**Not released yet.** Every Comment written while a request stands says that it stands, also when that review would not
+have made one. **Why.** The author must not take a plain Comment to mean the request is gone.
+
 **Not released yet.** When the title or description has a sentence naming that very risk as accepted or left on purpose,
 PRowlet makes no request for it and tells you that it is your call. The sentence must stand there word for word. The
 finding is posted and holds the approval as before. **Why.** The author may have decided knowingly, and you should judge

@@ -4417,7 +4417,10 @@ none of these problems and nothing new at this level, with its second, deeper re
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
-are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading.
+are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading. Any
+other Comment written while a request stands in the ledger (one that would ask for nothing) says "PRowlet's own request
+for changes on this pull request still stands; @you can dismiss it.", once: not beside the second-reading sentence or a
+"Not approved" line that already says it. A request still being written, or a ledger that cannot be read, says nothing.
 
 ### The command
 
