@@ -391,6 +391,23 @@ describe('a pull request merged or closed between the last look and the write', 
       assert.deepEqual(await times([], ['a'], 'no'), { looks: 2, kind: written, logged: true })
       assert.deepEqual(await times([], ['stop'], 'no'), { looks: 2, kind: 'posted', logged: false })
     })
+
+    it(`asks the last look of ${name} again when the second read says a bot opened it`, async () => {
+      const made = build(name, open)
+      let reads = 0
+      const seen: boolean[] = []
+      const input = {
+        ...made.input,
+        readPull: () =>
+          Promise.resolve({ ...open, author: { login: 'riley', isBot: ++reads > 1 } }),
+        [name === 'request' ? 'beforeRequest' : 'beforeApprove']: (live: LivePull) => {
+          seen.push(live.author.isBot)
+          return Promise.resolve(null)
+        },
+      } as PublishInput
+      await publish(input)
+      assert.deepEqual(seen, [false, true])
+    })
   }
 
   it('says why a decided request was not made when the second read fails', async () => {

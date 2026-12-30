@@ -42,7 +42,6 @@ export function gate(
   if (own && !ownAsked && ownPullRequestsFor(config, pull.repo) === 'off') {
     return { ok: false, reason: 'own_pull_request' }
   }
-  if (!own && pull.author.isBot) return { ok: false, reason: 'bot_author' }
   if (!own && config.skipAuthors.some((a) => same(a, pull.author.login))) {
     return { ok: false, reason: 'author_skipped' }
   }

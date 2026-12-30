@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 
 import { scrubText } from '../../src/core/findings.js'
 import { lineComment, titleInComment } from '../../src/core/reviewText.js'
-import { posted, withCode, withoutCode } from '../../src/core/shownText.js'
+import { posted, shown, shownKept, withCode, withoutCode } from '../../src/core/shownText.js'
 import { renderGfm } from '../gfm.js'
 import { lcg } from '../memoryRig.js'
 
@@ -14,6 +14,32 @@ const clean = (text: string): string => {
   return done.text
 }
 const said = (text: string): string => posted(clean(text))
+
+describe('an order to a bot in a code span', () => {
+  it('has its name set apart from the word after it, however the title was kept', () => {
+    const kept = scrubText('flow says @dependabot recreate', 'line')?.text ?? ''
+    assert.equal(shownKept(kept), '`flow says @ dependabot recreate`')
+    for (const [order, as] of [
+      ['@dependabot recreate', '@ dependabot recreate'],
+      ['@dependabot[bot]\u00a0ignore this', '@ dependabot[bot]\u00a0ignore this'],
+      ['src/@renovate-bot rebase/a.ts', 'src/@ renovate-bot rebase/a.ts'],
+      ['(@a b) @c d', '(@ a b) @ c d'],
+    ] as const)
+      assert.equal(shown(order), `\`${as}\``)
+  })
+
+  it('leaves a package, an address, a decorator and a name with nothing after it as they are', () => {
+    for (const text of [
+      'node_modules/@types/node index.d.ts',
+      'npm install left-pad@1.2.3 now',
+      'mail me@example.org today',
+      '@Injectable() class A',
+      'src/@dependabot',
+      '@dependabot: 3 open',
+    ])
+      assert.equal(shown(text), `\`${text}\``)
+  })
+})
 
 describe('a name in backticks in a finding’s words', () => {
   it('is posted as code, as it is written', () => {

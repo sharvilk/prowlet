@@ -10,7 +10,7 @@
 import { forwardAbort } from './forwardAbort.js'
 import { eachPage } from './github-api.js'
 import { GithubError } from './github-errors.js'
-import { arr, splitRepoKey } from './github-parse.js'
+import { arr, isBotAccount, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { FailureKind, RepoKey } from './watch-types.js'
@@ -69,7 +69,7 @@ function parseComment(raw: unknown): ThreadComment | null {
     replyTo,
     reviewId: wholeNumber(raw['pull_request_review_id'], 1),
     login: typeof login === 'string' && LOGIN.test(login) ? login : null,
-    isBot: user?.['type'] === 'Bot',
+    isBot: isBotAccount(typeof login === 'string' ? login : '', user?.['type']),
     association: typeof association === 'string' ? association.slice(0, 40) : '',
     path: typeof path === 'string' && path.length <= MAX_PATH ? path : null,
     firstLine: replyTo === null ? firstLineOf(raw['body']) : '',

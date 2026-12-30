@@ -142,6 +142,25 @@ the first look would then go unread.
 
 **Setting:** `own_pull_requests` in `[watch]`, or for one repository.
 
+### A pull request a bot opened is reviewed, and never approved
+
+**Not released yet.** Dependabot, an agent app or any other bot that asks for your review is reviewed like a person. Its
+review is posted or drafted by your repository's settings, as a member's would be, unless it comes from a fork, which
+stays with you. PRowlet never approves one.
+
+```text
+ a bot asks ──► fork? ── yes ──► you
+                  └──── no ───► Comment, draft or request for changes; never an approval
+```
+
+**Why.** A change does not get safer because a program wrote it. GitHub calls a bot no member of the repository, but it
+can only push a branch there when the repository gave its app that right. The approval stays yours.
+
+**Considered:** leaving every bot alone, as before, which left those requests waiting with nothing said; and treating a
+bot as an outside author, which would have put every dependency update in your "needs you" list.
+
+**Setting:** `authors` in `[skip]` leaves one out.
+
 ### Size does not stop a review
 
 **Released in 0.1.0-beta.19.** A pull request PRowlet would review is not turned away for being big, and there is no

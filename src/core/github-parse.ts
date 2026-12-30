@@ -202,6 +202,11 @@ export function parseSearch(json: unknown): SearchPage {
   }
 }
 
+/** Whether an account is a bot: GitHub types it `Bot`, or its login ends in `[bot]`, which no person's can. */
+export function isBotAccount(login: string, type?: unknown): boolean {
+  return type === 'Bot' || login.toLowerCase().endsWith('[bot]')
+}
+
 /**
  * The pull request is keyed on the repository GitHub says it belongs to now (`base.repo.full_name`),
  * not on the name it was asked for: after a rename or transfer the old name still redirects.
@@ -239,7 +244,7 @@ export function parsePull(json: unknown, options: { exactBaseRef?: boolean } = {
     draft: bool(o, 'draft', 'pull'),
     author: {
       login,
-      isBot: user['type'] === 'Bot' || login.toLowerCase().endsWith('[bot]'),
+      isBot: isBotAccount(login, user['type']),
     },
     labels: arr(o['labels'], 'pull.labels').map((l) =>
       str(obj(l, 'pull.label'), 'name', 'pull.label'),

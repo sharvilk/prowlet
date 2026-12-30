@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
+  repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
+  `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
+  your first start go to the backlog, later ones are queued.
 - The window's screens stand in one frame: Home, Activity, Usage, Memory, Needs you, a group's page, Backlog and each
   list of the last 24 hours have their title, one row of figures, then the main card and the column beside it, in the same
   places, so nothing jumps between them. A group's page holds its pull requests and the preview inside the main card, and
@@ -44,6 +48,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
   Approved list.
 - "In line" on Home leads to the backlog only where it speaks of it.
+- An order to a bot that a finding or a drawing quotes (`@dependabot recreate`) is written with a space after the `@`, so
+  no bot reads it as one.
 
 ## [0.1.0-beta.29] - 2026-12-29
 
