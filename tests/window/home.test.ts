@@ -980,7 +980,7 @@ describe('what is being reviewed', () => {
 
   it('shows the running review with its reference and how long ago it started, and says the pass is not recorded', () => {
     const view = render.homeView(inbox({}, { reviewing: [job(7, ago(4 * MIN))] }), NOW)
-    const link = flat(view).find((n) => n.attrs['data-key'] === 'now-0')
+    const link = flat(view).find((n) => n.attrs['data-key'] === 'now-acme/api#7')
     assert.equal(link?.attrs['href'], '#/pull/acme/api/7')
     assert.equal(textOf(link ?? null), 'Job 7')
     assert.match(words(view), /acme\/api#7, since /)

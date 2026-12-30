@@ -1069,7 +1069,7 @@ function oneReview(inbox, now, state, owlIs) {
             {
               class: 'hm-job-t cut',
               href: pullHref(job.repo, job.number),
-              'data-key': 'now-0',
+              'data-key': `now-${job.repo}#${job.number}`,
               title: job.title,
             },
             job.title || pullLabel(job.repo, job.number),

@@ -2232,6 +2232,19 @@ export function newScrollMemory() {
 }
 
 /**
+ * How far to scroll after a redraw so that what was read stays where it stood: `moves` is how far each row or card that
+ * was in view and is still there has moved, the topmost first. The topmost decides. Only when it moved and no other
+ * moved with it did it go to another place in its list: then the page stays with the others.
+ */
+export function heldMove(moves) {
+  const [first = 0] = moves
+  const alike = (one, other) => Math.abs(one - other) < 1
+  if (alike(first, 0)) return first
+  const shared = moves.find((move, i) => moves.some((other, at) => at !== i && alike(other, move)))
+  return shared ?? first
+}
+
+/**
  * How far a key moves the page, as a browser would move a scroller it has focus in: pixels, negative upwards, very far
  * for Home and End; null for any other key.
  */

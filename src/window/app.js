@@ -45,6 +45,7 @@ import {
   fitTabs,
   frameErrorView,
   hashAction,
+  heldMove,
   holdWords,
   holdsReload,
   loadedScreen,
@@ -533,17 +534,13 @@ function readingPlace() {
   return rows.size > 0 ? [...rows.values()] : others.slice(0, 8)
 }
 
-/**
- * Puts what was read back where it stood, so that a row added or taken away above it moves nothing. The first that is
- * still there decides, unless it alone has moved: then that row went to another place, and the page does not follow it.
- */
+/** Puts what was read back where it stood, so that a row added or taken away above it moves nothing (`heldMove`). */
 function holdReading(seen) {
   const moves = seen.flatMap(({ key, top }) => {
     const box = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect()
     return box === undefined || box.height === 0 ? [] : [box.top - top]
   })
-  const shared = moves.find((move, i) => moves.some((m, at) => at !== i && Math.abs(m - move) < 1))
-  const by = shared ?? moves[0] ?? 0
+  const by = heldMove(moves)
   // less than half a pixel is rounding, which would add up over many redraws
   if (Math.abs(by) > 0.5) screen.scrollTop += by
 }

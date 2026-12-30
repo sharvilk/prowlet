@@ -719,6 +719,45 @@ export function scrollFlows(flow: Register): void {
               }
             }
           }
+          // A group whose heading is the topmost thing in view: it stays under the pointer when its rows go or come.
+          await page.viewport(1280, 600)
+          await show(page, '#/')
+          await page.click('#screen button[data-key="list-needs"]')
+          await sleep(200)
+          await page.eval(
+            `document.querySelectorAll('#screen button[data-group][aria-expanded="false"]').forEach((b) => b.click())`,
+          )
+          await sleep(200)
+          const groups = await page.eval<string[]>(
+            `[...document.querySelectorAll('#screen button[data-group]')].map((b) => b.dataset.key)`,
+          )
+          let toggled = 0
+          for (const key of groups) {
+            const button = `document.querySelector('#screen button[data-key="${key}"]')`
+            const top = `Math.round(${button}.getBoundingClientRect().top)`
+            const inReach = await page.eval<boolean>(`(() => {
+            const main = document.getElementById('screen')
+            const from = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0)
+            main.scrollTop += ${button}.getBoundingClientRect().top - from - 1
+            return main.scrollTop > 0 && Math.abs(${button}.getBoundingClientRect().top - from - 1) <= 1
+          })()`)
+            if (!inReach) continue
+            for (const what of ['shut', 'opened']) {
+              const before = await page.eval<number>(top)
+              await page.eval(`${button}.click()`)
+              await sleep(150)
+              const [after, atEnd] = await page.eval<[number, boolean]>(`(() => {
+              const main = document.getElementById('screen')
+              return [${top}, main.scrollTop + main.clientHeight >= main.scrollHeight - 1]
+            })()`)
+              // a page that got too short to hold it there ends at its foot
+              if (what === 'shut' && atEnd) break
+              toggled += 1
+              if (Math.abs(after - before) > 1)
+                moved.push(`Home, ${key} ${what} at the top of the view: ${before} -> ${after}`)
+            }
+          }
+          assert.ok(toggled >= 2, 'no group could be shut and opened at the top of the view')
           // A waiting pull request goes up to those under review: the rows after it keep their places on Home.
           await page.viewport(1280, 600)
           await show(page, '#/')
@@ -732,6 +771,10 @@ export function scrollFlows(flow: Register): void {
           main.scrollTop += ${line}[1].getBoundingClientRect().top - main.getBoundingClientRect().top - 60
         })()`)
           await sleep(100)
+          assert.ok(
+            await page.eval<boolean>(`document.getElementById('screen').scrollTop > 0`),
+            'at the top of a page nothing is held',
+          )
           // by the pull request each row leads to: its key is what is tested here
           const waiting = (pulls: string[] | null): string => `(() => {
           const rows = ${line}.map((r) => [r.closest('tr').querySelector('a[href]').getAttribute('href'), Math.round(r.getBoundingClientRect().top)])
@@ -739,10 +782,18 @@ export function scrollFlows(flow: Register): void {
           return pulls.map((href) => rows.find(([one]) => one === href) ?? [href, -1])
         })()`
           const inLine = await page.eval<[string, number][]>(waiting(null))
+          const leads = (
+            await page.eval<string[]>(
+              `${line}.map((r) => r.closest('tr').querySelector('a[href]').getAttribute('href'))`,
+            )
+          )[0]
+          let started = ''
           await redrawn(() => {
             const job = full.store.claimNext(Date.now())
             assert.ok(job !== undefined, 'nothing was in line')
+            started = pull(job)
           })
+          assert.equal(started, leads, 'the first row in line is the one that started')
           const later = await page.eval<[string, number][]>(waiting(inLine.map(([key]) => key)))
           later.forEach(([key, top], i) => {
             if (Math.abs(top - inLine[i]![1]) > 1)

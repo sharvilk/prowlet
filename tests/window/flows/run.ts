@@ -208,26 +208,25 @@ flow('open', async ({ page }, step) => {
       'getComputedStyle(document.querySelector("#owl .o-scan")).animationName',
     )
     assert.equal(still, 'none')
+    // The rest is looked at in a page opened with the setting on: switched under a page that moves already, a busy Chrome
+    // can keep the old animations in its list although their style says "none".
+    await page.eval(`window.__same = true`)
+    await page.send('Page.reload')
+    await page.waitFor(
+      `window.__same === undefined && document.querySelector('#owl .o-scan') !== null && document.querySelector('#screen > *') !== null`,
+      'the page to open again',
+    )
     // what stands before and after an element moves on its own, and only this list has it
     const moves = (): Promise<string[]> =>
       page.eval<string[]>(
-        `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
+        `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + (a.effect.target.getAttribute('class') ?? '') + (a.effect.pseudoElement ?? ''))`,
       )
-    // A transition that had begun before may end, for two seconds; a named animation may not run at all. After the switch
-    // was turned once more those get the two seconds too: Chrome can be late with it, and one that really runs never ends.
-    const settled = async (patient = false): Promise<string[]> => {
-      let all = await moves()
-      for (let i = 0; i < 20 && all.length > 0; i++) {
-        if (!patient && !all.every((one) => one.startsWith('transition of '))) break
-        await sleep(100)
-        all = await moves()
-      }
-      return all
-    }
-    let all = await settled()
-    if (all.length > 0) {
-      await page.reducedMotionAgain()
-      all = await settled(true)
+    // a transition that had begun may end, for two seconds; a named animation may not run at all
+    let all = await moves()
+    for (let i = 0; i < 20 && all.length > 0; i++) {
+      if (!all.every((one) => one.startsWith('transition of '))) break
+      await sleep(100)
+      all = await moves()
     }
     assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
