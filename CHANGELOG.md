@@ -59,6 +59,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- An answer from GitHub that is too large is no longer read into memory whole before it is refused.
+
 - A `~/.prowlet` folder that other users of the Mac could enter is made yours only when the service starts, and the log
   says so.
 

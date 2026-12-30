@@ -36,6 +36,22 @@ async function tailOf(res: Response, keep: number): Promise<string> {
   return Buffer.concat(chunks).subarray(-keep).toString('utf8')
 }
 
+/**
+ * A response's text, read as it arrives and given up as soon as it passes the limit, so an answer that is too large
+ * is never held whole; null then. Leaving the loop cancels the body, which gives the connection back.
+ */
+async function boundedText(res: Response): Promise<string | null> {
+  if (res.body === null) return ''
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of res.body) {
+    text += decoder.decode(chunk, { stream: true })
+    if (text.length > MAX_BODY_CHARS) return null
+  }
+  text += decoder.decode()
+  return text.length > MAX_BODY_CHARS ? null : text
+}
+
 export function githubHttp(options: {
   tokens: TokenSource
   fetchImpl?: FetchLike
@@ -60,7 +76,7 @@ export function githubHttp(options: {
       if (get.etag !== undefined) headers['if-none-match'] = get.etag
 
       let res: Response
-      let text: string
+      let text: string | null
       // One controller per request: the caller's signal is chained into it and the timer ends it. Both are given back
       // when the request ends, so nothing stays attached to a signal that lives as long as the service, and no
       // 30-second timer outlives its request.
@@ -87,7 +103,7 @@ export function githubHttp(options: {
           const body = await tailOf(log, get.logTail)
           return { status: log.status, headers: {}, body }
         }
-        text = res.status === 304 ? '' : await res.text()
+        text = res.status === 304 ? '' : await boundedText(res)
       } catch {
         throw new GithubError('network', 'could not reach GitHub; will try again')
       } finally {
@@ -95,7 +111,7 @@ export function githubHttp(options: {
         release?.()
       }
       if (res.status === 401) options.tokens.invalidate()
-      if (text.length > MAX_BODY_CHARS) {
+      if (text === null) {
         throw new GithubError('bad_response', 'GitHub sent a response that is too large')
       }
 
