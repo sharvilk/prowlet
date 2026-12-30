@@ -139,6 +139,13 @@ export type RecordedRepositoryIds = { all: string[]; approvalBacked: string[] }
 
 export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
 
+/** What GitHub said about one approval of PRowlet's own, asked when the owner asks for the review again. */
+export type ApprovalAnswer = {
+  jobId: number
+  reviewId: number
+  answer: 'dismissed' | 'stands' | 'unknown'
+}
+
 export type OutcomeKind = 'approved' | 'needs_you' | 'draft' | 'posted'
 
 /** What a finished review did on GitHub. `reviewId` is null only for `needs_you`, which wrote nothing. */
@@ -1007,6 +1014,9 @@ export type WatchStore = NotificationStore & {
    * review's own replaces it. `none` means no job exists for it.
    * With `ownAsk` (the owner asking for the review itself) the time is kept in `WatchState.ownAsks` under the job the
    * ask started or moved up; a job this queues again without it loses its earlier entry.
+   * `approval` is what GitHub said about the approval `approvalToCheck` named. `dismissed` ends it in the record
+   * (settled, its approval record and holds gone, so the new review decides afresh) and queues the job `again`;
+   * `unknown` refuses with `approval-unknown`; `stands`, or an answer about another job or review, is `done`.
    */
   requestReview(
     repo: string,
@@ -1014,6 +1024,7 @@ export type WatchStore = NotificationStore & {
     now: number,
     draft?: { head: string; answer: 'pending' | 'gone' | 'unknown' },
     ownAsk?: boolean,
+    approval?: ApprovalAnswer,
   ):
     | 'queued'
     | 'again'
@@ -1021,6 +1032,7 @@ export type WatchStore = NotificationStore & {
     | 'reviewing'
     | 'done'
     | 'approval-may-be-live'
+    | 'approval-unknown'
     | 'draft-pending'
     | 'draft-unknown'
     | 'none'
@@ -1030,6 +1042,12 @@ export type WatchStore = NotificationStore & {
    * review before `requestReview`.
    */
   doneHeadToCheck(repo: string, number: number): string | null
+  /**
+   * PRowlet's approval at the head of the pull request's newest job that is not superseded, when that job is a live
+   * `done` one whose outcome is an approval with a review id, so the owner's ask may find it dismissed; null otherwise,
+   * and for one already over because the base branch changed.
+   */
+  approvalToCheck(repo: string, number: number): { jobId: number; reviewId: number } | null
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

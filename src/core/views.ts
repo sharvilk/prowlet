@@ -1042,9 +1042,17 @@ export function standingApprovals(
   view: InboxView,
   isSettled: (jobId: number) => boolean,
 ): ReadonlyMap<number, number> {
+  const standing = view.recent.filter(
+    (item) => item.kind === 'approved' && (item.jobId === null || !isSettled(item.jobId)),
+  )
+  // a head approved again after its first approval was dismissed has two notices on one job: only the newer stands
+  const newest = new Map<number, number>()
+  for (const { id, jobId } of standing) {
+    if (jobId !== null) newest.set(jobId, Math.max(id, newest.get(jobId) ?? id))
+  }
   return new Map(
-    view.recent
-      .filter((item) => item.kind === 'approved' && (item.jobId === null || !isSettled(item.jobId)))
+    standing
+      .filter(({ id, jobId }) => jobId === null || newest.get(jobId) === id)
       .map((item) => [item.id, item.raisedAt]),
   )
 }

@@ -32,6 +32,8 @@ import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { sha256 } from '../../src/ports/fingerprint.js'
+import { standingApprovals } from '../../src/core/views.js'
+import type { InboxView } from '../../src/core/views.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
@@ -1403,6 +1405,11 @@ describe('prowlet review', () => {
 
   it('says approved for a head whose outcome is approved, and changes nothing', async () => {
     const h = harness()
+    store.patchState({ login: OWNER })
+    h.gh.on(
+      '/repos/acme/api/pulls/1/reviews',
+      json(200, [{ id: 9, state: 'APPROVED', user: { login: OWNER }, body: '' }]),
+    )
     enqueue(1)
     const claimed = store.claimNext(T0)!
     store.finish(claimed.id, 'done', T0, 1, false, undefined, {
@@ -1417,6 +1424,118 @@ describe('prowlet review', () => {
       `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}) and approved; a new commit queues it again\n`,
     )
     assert.equal(store.listJobs()[0]?.state, 'done')
+  })
+
+  describe('with an approval PRowlet gave at the head', () => {
+    const REVIEWS = '/repos/acme/api/pulls/1/reviews'
+    const APPROVED_ALREADY = `acme/api#1 was already reviewed at its current head (${HEAD.slice(0, 7)}) and approved; a new commit queues it again\n`
+    const listed = (state: string, id = 9, login = OWNER) => ({
+      id,
+      state,
+      user: { login },
+      body: `### \u2705 Approved\n\n${markerFor(HEAD)}`,
+    })
+    const approvedJob = () => {
+      const h = harness()
+      store.patchState({ login: OWNER })
+      enqueue(1)
+      const claimed = store.claimNext(T0)!
+      store.logApproval('acme/api', 1, HEAD, T0)
+      store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+        kind: 'approved',
+        reviewId: 9,
+        postedHead: HEAD,
+        repositoryId: 'R_1',
+      })
+      return { h, jobId: claimed.id }
+    }
+    const untouched = (): void => {
+      assert.equal(store.listJobs()[0]?.state, 'done')
+      assert.equal(store.approvalLogged('acme/api', 1, HEAD), true)
+      assert.equal(store.listOutcomes('acme/api', 1)[0]?.approvalSettled, false)
+    }
+
+    it('changes nothing while GitHub shows it standing, or shows nothing dismissed of ours', async () => {
+      for (const reviews of [
+        [listed('APPROVED')],
+        [],
+        [listed('DISMISSED', 8)],
+        [listed('DISMISSED', 9, 'somebody-else')],
+        [listed('COMMENTED')],
+      ]) {
+        store.close()
+        store = await openWatchStore(':memory:')
+        const { h } = approvedJob()
+        h.gh.on(REVIEWS, json(200, reviews))
+        assert.equal((await h.run('review', 'acme/api#1')).out, APPROVED_ALREADY)
+        untouched()
+      }
+    })
+
+    it('changes nothing and says so when GitHub cannot be asked', async () => {
+      for (const answer of [json(500, { message: 'x' }), json(200, { odd: true })]) {
+        store.close()
+        store = await openWatchStore(':memory:')
+        const { h } = approvedJob()
+        h.gh.on(REVIEWS, answer)
+        assert.equal(
+          (await h.run('review', 'acme/api#1')).out,
+          `acme/api#1 was already reviewed at its current head (${HEAD.slice(0, 7)}) and approved, and GitHub could not be asked just now whether that approval still stands; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
+        )
+        untouched()
+      }
+    })
+
+    it('queues a dismissed one again and ends the approval in the record', async () => {
+      // the second round is one the service had already found dismissed
+      for (const settledBefore of [false, true]) {
+        store.close()
+        store = await openWatchStore(':memory:')
+        const { h, jobId } = approvedJob()
+        if (settledBefore) store.markApprovalSettled(jobId, T0)
+        // a new approval by hand after it is the owner's own, and changes nothing of this
+        h.gh.on(REVIEWS, json(200, [listed('DISMISSED'), listed('APPROVED', 10)]))
+        assert.match((await h.run('review', 'acme/api#1')).out, /to be reviewed again/)
+        assert.equal(store.listJobs()[0]?.state, 'queued')
+        assert.equal(store.isApprovalSettled(jobId), true)
+        assert.equal(store.approvalLogged('acme/api', 1, HEAD), false)
+        const reads = h.gh.paths(REVIEWS).length
+        assert.match((await h.run('review', 'acme/api#1')).out, /was already queued/)
+        assert.equal(h.gh.paths(REVIEWS).length, reads, 'a queued job is not asked about')
+      }
+    })
+
+    it('keeps the old approval over until the new review approves', async () => {
+      const { h, jobId } = approvedJob()
+      h.gh.on(REVIEWS, json(200, [listed('DISMISSED')]))
+      await h.run('review', 'acme/api#1')
+      const outcome = { postedHead: HEAD, repositoryId: 'R_1', reviewId: 11 }
+      const again = store.claimNext(T0 + 1)!
+      store.finish(again.id, 'done', T0 + 2, 0, false, undefined, { ...outcome, kind: 'posted' })
+      assert.equal(store.isApprovalSettled(jobId), true)
+      // and a later approval of that Comment is a live one again
+      assert.equal(store.recordApproval(jobId, 12, T0 + 3), true)
+      assert.equal(store.isApprovalSettled(jobId), false)
+    })
+
+    it('asks nothing when the head moved on and a new job waits, and keeps the old record', async () => {
+      const { h } = approvedJob()
+      h.gh.on(REVIEWS, () => {
+        enqueue(1, { headSha: sha(0xee) }, { checkedAt: T0 + MIN })
+        return json(200, [listed('DISMISSED')])
+      })
+      assert.match((await h.run('review', 'acme/api#1')).out, /was already queued/)
+      assert.equal(store.approvalLogged('acme/api', 1, HEAD), true)
+    })
+
+    it('leaves a dry run as it was: nothing to ask about', async () => {
+      const h = harness()
+      store.patchState({ login: OWNER })
+      enqueue(1)
+      store.finish(store.claimNext(T0)!.id, 'done', T0, 1, true)
+      assert.match((await h.run('review', 'acme/api#1')).out, /^queued /)
+      assert.deepEqual(h.gh.paths(REVIEWS), [])
+    })
   })
 
   it('queues again a Comment whose approval was only held back by the pull request state', async () => {
@@ -4020,5 +4139,14 @@ describe('several reviews at once in the terminal', () => {
     const queue = (await h.run('queue')).out
     assert.match(queue, /your own, leaving one place free/)
     assert.doesNotMatch(queue, /colleagues/)
+  })
+})
+
+describe('an approval given twice on one head', () => {
+  const item = (id: number, jobId: number) => ({ id, jobId, kind: 'approved', raisedAt: id })
+
+  it('stands once: the newer notice', () => {
+    const view = { recent: [item(1, 4), item(3, 4), item(2, 5)] } as unknown as InboxView
+    assert.deepEqual([...standingApprovals(view, () => false).keys()].sort(), [2, 3])
   })
 })

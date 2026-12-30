@@ -918,7 +918,7 @@ function reviewAgainText(name, own, doc) {
     return `${ownReviewAgain(name, own)}${doc === null ? '' : ` ${UNCHANGED_COMMIT}`}`
   }
   if (doc === null) return `Review ${name} again? ${REVIEW_COST}`
-  return `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. ${UNCHANGED_COMMIT}`
+  return `Review ${name} again? It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is. ${UNCHANGED_COMMIT}`
 }
 
 /**

@@ -67,6 +67,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A code block that follows a list in a finding no longer shows a backslash on GitHub.
 - A request for changes is no longer taken back on a review of the base branch the pull request had before it was
   retargeted. A request whose review was kept before this version needs a new review to be taken back.
+- `prowlet review` queues an approved commit again once PRowlet's approval of it was dismissed, by GitHub or by you.
+  Every approval gate runs again.
 - The owl on an empty list has its eyes.
 - An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
   Approved list.

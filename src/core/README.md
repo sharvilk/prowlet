@@ -5252,6 +5252,11 @@ there. The window's and the terminal UI's Review again run this command.
                                           attempts 0, rereview 1, asked + 1,
                                           history "you asked for a review again: queued"
   done (live), outcome `approved`     ──► nothing changes                      "already reviewed ... and approved"
+  done (live), `approved`, asked by   ──► queued again, approval recorded      "queued ... to be reviewed again: ..."
+    you, GitHub says DISMISSED           as over
+  done (live), `approved`, asked by   ──► nothing changes                      "... and approved, and GitHub could not be asked
+    you, GitHub cannot be asked                                                  just now whether that approval still stands;
+                                                                                  try again in a minute; ..."
   done (live), approval written or    ──► nothing changes                      "already has an approval from PRowlet ...,
     unconfirmed                                                                   or one may be live; a new commit queues it again"
   done (live), PRowlet draft still    ──► nothing changes                      "has a PRowlet draft waiting on GitHub at its
@@ -5277,9 +5282,15 @@ review record of a job is replaced by the new one.
 An approval stays the last word on its head, but only a real one (one that ended because the base branch moved is over: see "The base branch moved"). The requeue is refused when the job's outcome is
 `approved` (the sentence says it is approved), when the head has a row in the approval log (an approval was written or
 may have been: the sentence says it already has an approval from PRowlet, or one may be live), or when the job has an
-unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`
-even after its approval was dismissed on GitHub: that is conservative on purpose, and a new commit queues the head
-again. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
+unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`,
+unless it is you asking and GitHub shows PRowlet's own approval, by the review id on the job, as `DISMISSED`: by a branch
+rule, by you, or by PRowlet itself. The command asks once (`approvalToCheck` names the review). Then the approval is
+recorded as over (`approval_settled_at`, its approval record and holds gone) and the job is queued like any other; every
+approval gate, hold and last look runs again, and an approval you gave by hand since still holds PRowlet back. A list that
+cannot be read, or no stored login, answers `approval-unknown` and changes nothing. A review id that is not listed, another
+account's, or any other state is the old answer. An approval that was never confirmed has no review id to ask about, so it
+stays `approval-may-be-live`. A job keeps an earlier approval marked as over until another approval is its outcome, and only
+the newer of two approval notices of one job counts as standing. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
 Comment that never reached an approval do not block it, so such a head can be reviewed again; the requeue settles the
 job's open `held` hold in the same transaction, so the hold pass can never approve the head on the earlier review's
 word while the new review is queued, running or has found blockers. An asked-again review is a second opinion and may
@@ -7267,7 +7278,7 @@ question while one is open. The key line always ends with its tail: `? help  q q
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
 `space fold`, `P post draft`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d`, `R` and `P` always ends with `(y/n)`: when space is short it drops its
-explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
+explanation first (`It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
@@ -7287,7 +7298,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `r` | not on help | refresh now |
 | `d`, `R`, `P`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head with a standing approval from PRowlet answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
 | `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment or the commit), then `post-draft` with that draft's commit and review id. Anywhere else: "there is no PRowlet draft waiting on this item" |
 | `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |

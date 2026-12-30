@@ -2204,12 +2204,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (changed > 0 && state === 'done' && keepPasses !== true) forgetKeptOfJob(id)
         if (changed > 0 && outcome !== undefined) {
           run(
-            `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ?, approval_settled_at = NULL WHERE id = ?`,
+            // an earlier approval of this job stays over until another approval is the outcome
+            `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ?,
+               approval_settled_at = CASE WHEN ? = 'approved' THEN NULL ELSE approval_settled_at END WHERE id = ?`,
             outcome.kind,
             outcome.reviewId,
             outcome.postedHead,
             outcome.repositoryId,
             now,
+            outcome.kind,
             id,
           )
         }
@@ -2641,7 +2644,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       return transaction(() => {
         const changed = run(
-          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
+          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?, approval_settled_at = NULL
            WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL
              AND (review_id IS NULL OR review_id <> ?)`,
           reviewId,
@@ -3540,7 +3543,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
-    requestReview(repo, number, now, draft, ownAsk = false) {
+    approvalToCheck(repo, number) {
+      const row = get(
+        `SELECT id, state, dry, outcome, review_id, failure, approval_settled_at FROM jobs
+         WHERE repo = ? AND number = ? AND state <> 'superseded' ORDER BY updated_at DESC, id DESC LIMIT 1`,
+        repo,
+        number,
+      )
+      if (row === undefined || row['state'] !== 'done' || row['dry'] === 1) return null
+      if (row['outcome'] !== 'approved' || typeof row['review_id'] !== 'number') return null
+      // over for the base branch: the ask lets it through by itself
+      if (row['failure'] === BASE_ENDED && row['approval_settled_at'] !== null) return null
+      return { jobId: row['id'] as number, reviewId: row['review_id'] }
+    },
+
+    requestReview(repo, number, now, draft, ownAsk = false, approval = undefined) {
       return transaction(() => {
         // The owner asking for a review lets PRowlet request changes again after they dismissed its request, whatever
         // state the head is in (the ask looks at the live row first, so a dismissal made before it is already marked).
@@ -3586,11 +3603,24 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // written, or whose write was not confirmed, may be live.
           // One that ended because the base branch moved, and is dismissed, is over: the head can be asked for again.
           const approved = get(
-            `SELECT failure, approval_settled_at AS settled FROM jobs WHERE id = ? AND outcome = 'approved'`,
+            `SELECT failure, approval_settled_at AS settled, review_id FROM jobs WHERE id = ? AND outcome = 'approved'`,
             id,
           )
           if (approved !== undefined) {
-            if (approved['failure'] !== BASE_ENDED || approved['settled'] === null) return 'done'
+            if (approved['failure'] !== BASE_ENDED || approved['settled'] === null) {
+              // one that was dismissed is over too, when GitHub says so about this very review
+              if (approval?.jobId !== id || approval.reviewId !== approved['review_id']) {
+                return 'done'
+              }
+              if (approval.answer !== 'dismissed') {
+                return approval.answer === 'unknown' ? 'approval-unknown' : 'done'
+              }
+              run(
+                'UPDATE jobs SET approval_settled_at = COALESCE(approval_settled_at, ?) WHERE id = ?',
+                now,
+                id,
+              )
+            }
             endEarlierApproval(id, now)
           }
           const mayBeLive = get(
