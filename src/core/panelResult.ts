@@ -169,6 +169,8 @@ export type PassRecord = {
   lookups?: number
   /** Calls to a forbidden tool that the sandbox refused. */
   forbiddenRefused: number
+  /** The names of those tools, from the fixed list of refusedTools.ts, each once; absent when none was refused. */
+  refusedTools?: string[]
   /** Taken from an earlier review of the pull request: it cost this one nothing. */
   kept?: true
   /** Reads, Greps and Globs that named a path outside the checkout and were refused (a call that worked ends the review instead). */

@@ -27,6 +27,7 @@ import type {
 import type { ScanStops } from './pretrust.js'
 import { postedView, postedViewOfRecord } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
+import { readRefusedTools, refusedToolSentences } from './refusedTools.js'
 import { readScan } from './stopCard.js'
 import { cleanText, splitFirstLine, unescapeMarkdown } from './views.js'
 import { LIMITS } from './findings.js'
@@ -143,6 +144,8 @@ export type PullDetail = {
   filesCut: boolean
   /** How a big pull request was read; null for an ordinary one. */
   big: (KeptBig & { planned?: string }) | null
+  /** Which pass asked for which tool it may not use, one sentence for each tool; empty when none did. */
+  refusedTools: string[]
   /** Where the pre-trust scan hit when it stopped this review; null when it did not, and on a record made before the places were kept. */
   scan: ScanStops | null
   /** The findings the author would be told, as Markdown to paste to them; null when the review wrote nothing for the author to be told or has none to tell. */
@@ -398,6 +401,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     filesOpenedOnly: (record.coverage.openedOnly ?? []).slice(0, DETAIL_FILES),
     big: bigView(record.coverage.big),
     filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
+    refusedTools: refusedToolSentences(readRefusedTools(record.coverage.refusedTools)),
     scan: readScan(record.coverage.scan),
     forAuthor:
       !requestUnconfirmed && (record.postedKind === 'nothing' || record.postedKind === 'draft')

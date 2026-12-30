@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { RefusedTool } from './refusedTools.js'
 import type { KeptPassRow } from './keptPasses.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import type { ScanStops } from './pretrust.js'
@@ -225,6 +226,8 @@ export type KeptCoverage = {
   handedOver?: true
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
+  /** The tools a pass asked for and was refused: names from a fixed list, never an argument. Absent when none, and on a record made before they were kept. */
+  refusedTools?: RefusedTool[]
   /** A SHA-256 of the title and description the review read, never the text. Absent on a record made before it was kept. */
   textHash?: string
   /** What became of the follow-up check's "fixed" answers, counts only. Absent when the check gave no answers, and on a record made before this was kept. */

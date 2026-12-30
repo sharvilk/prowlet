@@ -16,6 +16,8 @@ import { PRETRUST_CODES } from './pretrust.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
+import { refusedTools } from './refusedTools.js'
+import type { RefusedTool } from './refusedTools.js'
 import type { FixedCounts, PanelFinding, PanelResult } from './panelResult.js'
 import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
@@ -255,8 +257,14 @@ function coverageOf(
     ...bigOf(panel),
     ...refusedCoverage(panel),
     ...scanOf(scan),
+    ...refusedToolsOf(panel),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),
   }
+}
+
+function refusedToolsOf(panel: PanelResult): { refusedTools?: RefusedTool[] } {
+  const list = refusedTools(panel.passRecords)
+  return list.length === 0 ? {} : { refusedTools: list }
 }
 
 function lensesOf(panel: PanelResult): KeptLens[] {

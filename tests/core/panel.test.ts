@@ -508,6 +508,8 @@ describe('runPanel: the gate', () => {
     assert.deepEqual(panel.reasons, ['forbidden_tool_attempt'])
     assert.equal(panel.forbiddenRefused, 1)
     assert.equal(panel.passRecords[1]?.forbiddenRefused, 1)
+    assert.deepEqual(panel.passRecords[1]?.refusedTools, ['Bash'])
+    assert.equal(panel.passRecords[0]?.refusedTools, undefined)
   })
 
   it('counts a forbidden attempt in the cross-examination or the verifier too', async () => {

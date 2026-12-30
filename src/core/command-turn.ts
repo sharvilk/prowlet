@@ -80,6 +80,7 @@ import type { FixedCounts, PanelResult } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
+import { refusedToolClauses, refusedTools } from './refusedTools.js'
 import { attemptSentence, formatCount, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -118,6 +119,9 @@ export function reviewDetails(panel: PanelResult, noteQuoted: boolean, noteHolds
   ].filter((part) => part !== '')
   const { big, deepTraceBudget } = panel
   return (
+    refusedToolClauses(refusedTools(panel.passRecords))
+      .map((clause) => `; ${clause}`)
+      .join('') +
     unfinishedNote(panel.lenses) +
     (deepTraceBudget === undefined ? '' : `; ${secondTraceBudgetClause(deepTraceBudget)}`) +
     followUpNote(panel.earlier?.checked) +

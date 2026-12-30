@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- When a review is held because a pass asked for a tool it may not use, its line in `prowlet log` and its pull request
+  page in the window say which pass asked for which tool (the tool's name only; an unknown name is "another tool").
+
 ### Changed
 
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
