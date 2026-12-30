@@ -2,6 +2,8 @@
 // nothing PRowlet posts on it can be read as an order to the bot.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { publicNotApprovedSentence } from '../../src/core/approvalGates.js'
@@ -10,6 +12,8 @@ import { validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { gate } from '../../src/core/gate.js'
 import { isBotAccount, parsePull } from '../../src/core/github-parse.js'
+import { scanPreTrust, shownText } from '../../src/core/pretrust.js'
+import { intentPrompt } from '../../src/core/prompts.js'
 import { needsCheck } from '../../src/core/recheck.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import type { StoredCheck } from '../../src/core/watch-types.js'
@@ -254,4 +258,23 @@ describe('nothing posted on a bot’s pull request orders the bot about', () => 
       }
     })
   }
+})
+
+describe('a dependency update’s description, with its release notes', () => {
+  // the shape of a real grouped update, with every package and person renamed
+  const body = readFileSync(join(process.cwd(), 'tests/fixtures/botDescription.txt'), 'utf8')
+  const title = 'chore(deps-dev): bump the npm-dependencies group with 3 updates'
+
+  it('matches nothing in the safety scan, and reaches the intent pass whole', () => {
+    const scan = scanPreTrust({ title, body, commitMessages: [title], diff: SMALL_DIFF })
+    assert.deepEqual([scan.hit, scan.signals], [false, []])
+    const prompt = intentPrompt({
+      title,
+      body,
+      commitMessages: [title],
+      diff: SMALL_DIFF,
+      paths: ['src/a.ts'],
+    })
+    assert.ok(prompt.includes(shownText(body)))
+  })
 })
