@@ -88,7 +88,8 @@ check, or about what the pull request says it does.
 **Released in 0.1.0-beta.4**, with more gates since. Nothing is approved unless the repository's own entry says so. Among
 the gates: the changed files were read in full, the checks pass, there is no conflict, no other reviewer's request for
 changes stands, and no file is of a sensitive kind (workflows, dependencies, migrations, access policies and the like).
-`prowlet approvals off` stops new ones at once, and PRowlet takes its own approval back when new commits arrive.
+`prowlet approvals off` stops new ones at once, and PRowlet takes its own approval back when new commits arrive, or when the pull
+request is moved to another base branch, which changes what was reviewed.
 
 **Why.** A wrong approval is the worst thing it can do in your name.
 

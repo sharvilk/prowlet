@@ -1128,6 +1128,7 @@ export async function claimAndReview(
         ...scheduling.panelOptions(),
         keptPasses: {
           version: context.ports.setup.version,
+          base: job.baseRef,
           now: () => clock.now(),
           find: (hash) => store.findKeptPass(target.repo, job.number, hash, clock.now()),
           save: (row) => store.saveKeptPass(target.repo, job.number, row),

@@ -360,6 +360,15 @@ export async function findViewerReviews(
     if (marked === head && isScanHeldBody(entry.body ?? '')) scanHeld = true
     if (entry.state !== 'PENDING') {
       submitted = true
+      // An approval of PRowlet's own that was dismissed is over, and so is what was posted on this head before it (the
+      // Comment a held approval was added to): none of it is the review of this head any more. GitHub lists reviews
+      // oldest first, so what comes later is found again.
+      if (marked === head && entry.state === 'DISMISSED' && isOwnApprovalBody(entry.body ?? '')) {
+        postedForHead = null
+        postedState = null
+        approvedForHead = null
+        continue
+      }
       if (marked === head && (again === null || read?.again === again) && entry.id !== null) {
         postedForHead = entry.id
         postedState = entry.state

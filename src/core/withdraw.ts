@@ -1,5 +1,5 @@
 // Takes PRowlet's own approval, or its own request for changes, back: one dismissal of one review, with a fixed message.
-// The head-move pass calls it when the head moved, the owner told PRowlet to stop, or (an approval) the pull request was closed, and the
+// The head-move pass calls it when the head moved, the owner told PRowlet to stop, or (an approval) the base branch moved or the pull request was closed, and the
 // live-test script calls it to prove the same code dismisses a real approval. It never decides anything:
 // the caller has already proved the review is PRowlet's own (headMoves.ts for an approval, changeRequests.ts for a request).
 //
@@ -11,11 +11,15 @@ import { takenBack } from './reviewText.js'
 
 /** Why PRowlet takes its own approval back; the head-move decision carries it and the message follows it. */
 export type WithdrawReason =
-  'head_moved_approval_proven' | 'stopped_approval_proven' | 'closed_approval_proven'
+  | 'head_moved_approval_proven'
+  | 'base_moved_approval_proven'
+  | 'stopped_approval_proven'
+  | 'closed_approval_proven'
 
 /** The message GitHub shows beside the dismissed review; one fixed sentence per reason, nothing from the pull request. */
 export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawReason, string>> = {
   head_moved_approval_proven: takenBack('approval', 'there are new commits since'),
+  base_moved_approval_proven: takenBack('approval', 'the base branch changed'),
   stopped_approval_proven: takenBack('approval', 'it was told to stop'),
   closed_approval_proven: takenBack('approval', 'the pull request was closed without merging'),
 }
