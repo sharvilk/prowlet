@@ -683,11 +683,11 @@ export const CHOICES: readonly Choice[] = [
   {
     id: 'choice.hooks',
     message:
-      'Whether a review refuses to run while user-level hooks or plugins exist is your choice; today doctor only reports them.',
+      'Whether a review refuses to run while user-level hooks or plugins exist is your choice; today a review asks Claude to run without hooks, and doctor only reports both.',
     options: [
       'warn only (today)',
       'refuse to review while any hook or plugin is present',
-      'refuse unless a probe shows `disableAllHooks` turns them off on the installed version (not probed yet: the probe needs a real `claude` run)',
+      'refuse unless a probe shows the hooks are off on the installed version (not probed yet: the probe needs a real `claude` run)',
     ],
   },
   {

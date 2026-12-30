@@ -196,8 +196,8 @@ export async function settingsChecks(
           result(
             'settings.hooks',
             'warn',
-            `Your Claude settings define hooks (${place('hooks')}); a hook runs your own command with the review's checkout as its working folder.`,
-            'Remove them while PRowlet runs, or accept the risk; whether a review refuses to run with hooks present is your choice, below.',
+            `Your Claude settings define hooks (${place('hooks')}); a review asks Claude to run without them, but hooks your organisation manages still run, with the review's checkout as their working folder.`,
+            'Nothing is needed for hooks of your own; whether a review refuses to run with hooks present is your choice, below.',
           ),
         ]),
     ...(where.plugins.length === 0

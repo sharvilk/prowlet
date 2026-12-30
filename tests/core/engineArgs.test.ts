@@ -73,8 +73,16 @@ function denyOf(args: readonly string[]): string[] {
   const at = args.indexOf('--settings')
   assert.notEqual(at, -1, 'no --settings argument')
   assert.equal(args.indexOf('--settings', at + 1), -1, 'more than one --settings argument')
-  const parsed = JSON.parse(args[at + 1] ?? '') as { permissions: { deny: string[] } }
-  assert.deepEqual(Object.keys(parsed), ['permissions'])
+  const parsed = JSON.parse(args[at + 1] ?? '') as {
+    permissions: { deny: string[] }
+    disableAllHooks: boolean
+  }
+  assert.deepEqual(Object.keys(parsed), ['permissions', 'disableAllHooks'])
+  assert.equal(
+    parsed.disableAllHooks,
+    true,
+    'no hook of the owner’s runs in a pull request’s checkout',
+  )
   assert.deepEqual(Object.keys(parsed.permissions), ['deny'])
   return parsed.permissions.deny
 }

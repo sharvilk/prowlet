@@ -1160,7 +1160,7 @@ describe('doctor: hooks, plugins and read rules in Claude settings', () => {
     assert.equal(by('settings.hooks').status, 'warn')
     assert.equal(
       by('settings.hooks').message,
-      "Your Claude settings define hooks (~/.claude/settings.json); a hook runs your own command with the review's checkout as its working folder.",
+      "Your Claude settings define hooks (~/.claude/settings.json); a review asks Claude to run without them, but hooks your organisation manages still run, with the review's checkout as their working folder.",
     )
     assert.equal(
       by('settings.plugins').message,
