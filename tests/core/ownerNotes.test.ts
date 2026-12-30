@@ -172,7 +172,7 @@ describe('the owner’s notes in the prompts', () => {
     for (const text of [OWNER_NOTES_PROCESS_USE, OWNER_NOTES_BACKGROUND_USE]) {
       assert.match(
         text,
-        /private to the owner: never quote them, mention them, or say that a note exists, in any field of a finding/,
+        /private to the owner, and the author of the pull request may read your findings\. Apply the notes, but never quote them, mention them, or say that a note exists, in any field of a finding except "note", and never name a customer, a person, an amount or a host that only a note names/,
       )
       assert.match(
         text,

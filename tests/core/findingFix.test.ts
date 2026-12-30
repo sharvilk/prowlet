@@ -12,7 +12,7 @@ import type { Finding } from '../../src/core/findings.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { foldDuplicates } from '../../src/core/foldDuplicates.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
-import { withoutQuotedNotes } from '../../src/core/noteQuotes.js'
+import { createNoteGuard } from '../../src/core/noteQuotes.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import {
@@ -101,7 +101,7 @@ describe('a finding’s fix, as it is read', () => {
 
   it('loses a quoted note like the other texts', () => {
     const fact = 'the nightly import is allowed to be slow'
-    const out = withoutQuotedNotes([finding('f1', { fix: `Say ${fact}.` })], [fact])
+    const out = createNoteGuard([fact], [])([finding('f1', { fix: `Say ${fact}.` })])
     assert.doesNotMatch(out.findings[0]?.fix ?? '', /nightly import/)
     assert.equal(out.changed, 1)
   })

@@ -6557,12 +6557,21 @@ were in the prompts; a failed or never-started review counts nothing. The notes 
 review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
-in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
-word (compared without regard to case or spacing, as written and with the underscores and backticks escaped as cleaned text
-holds them) out of its title, body, evidence, suggestion and diagram, replacing it
-with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
-adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
-time are never in a prompt.
+in any field of a finding, and never name a customer, a person, an amount or a host that only a note names. As a check in
+code, `noteQuotes.ts` takes two things out of every finding of the trace, a lens or the top-up, before the
+cross-examination, the verifier or anything posted sees it, and puts `[removed]` in their place:
+
+| Taken out | What counts | What stays |
+| --- | --- | --- |
+| a quote | six words of one note in a row, or the whole of a note of five, whatever the case, the punctuation, the Markdown and the line breaks between them | five words of a longer note; a note of four words or fewer (its words are too common) |
+| a name | an e-mail address; an IP address; a host in a web address, after `@`, before a port, or that ends like one (`logs.acme.example`); an amount of money, with or without its sign and commas (`$40k`, `90,000 usd`) | what code calls (`config.get`, `logger.info`), a file with its line, a version, a duration, a host everybody names (`github.com`), a customer's or a person's name |
+
+What the pull request says itself (its diff, title, description and commit messages) is not private and stays. A
+suggestion or a diagram that held a part of a note is dropped whole, so nobody applies code with a hole in it. The review's
+history line then adds a fixed sentence. **A note put in other words is not recognised**: no rule about words tells it from
+a finding that applies the note, which is what a note is for, and a check that guessed took good findings apart. That rests
+on the sentence in the prompt, so the README tells the owner not to write in a note what an author must never learn. A
+note's `from` line and time are never in a prompt.
 
 Failure modes: a notes folder that cannot be read, a file that does not parse, or one that names another repository makes the
 review run without notes and says so in the history (a fixed sentence, never the file's text); the review is never stopped
