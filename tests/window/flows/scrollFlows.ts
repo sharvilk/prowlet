@@ -719,6 +719,35 @@ export function scrollFlows(flow: Register): void {
               }
             }
           }
+          // A waiting pull request goes up to those under review: the rows after it keep their places on Home.
+          await page.viewport(1280, 600)
+          await show(page, '#/')
+          // the clicks above left Home on another of its lists
+          await page.click('#screen button[data-key="list-today"]')
+          await sleep(200)
+          const line = `[...document.querySelectorAll('#screen tbody [data-key^="title-line-"]')]`
+          assert.ok((await page.eval<number>(`${line}.length`)) >= 3, 'too few in line to look at')
+          await page.eval(`(() => {
+          const main = document.getElementById('screen')
+          main.scrollTop += ${line}[1].getBoundingClientRect().top - main.getBoundingClientRect().top - 60
+        })()`)
+          await sleep(100)
+          // by the pull request each row leads to: its key is what is tested here
+          const waiting = (pulls: string[] | null): string => `(() => {
+          const rows = ${line}.map((r) => [r.closest('tr').querySelector('a[href]').getAttribute('href'), Math.round(r.getBoundingClientRect().top)])
+          const pulls = ${JSON.stringify(pulls)} ?? rows.slice(1, 3).map(([href]) => href)
+          return pulls.map((href) => rows.find(([one]) => one === href) ?? [href, -1])
+        })()`
+          const inLine = await page.eval<[string, number][]>(waiting(null))
+          await redrawn(() => {
+            const job = full.store.claimNext(Date.now())
+            assert.ok(job !== undefined, 'nothing was in line')
+          })
+          const later = await page.eval<[string, number][]>(waiting(inLine.map(([key]) => key)))
+          later.forEach(([key, top], i) => {
+            if (Math.abs(top - inLine[i]![1]) > 1)
+              moved.push(`Home, a review starts: ${key} ${inLine[i]![1]} -> ${top}`)
+          })
           if (moved.length > 0) console.log(moved.map((m) => `      ${m}`).join('\n'))
           assert.equal(moved.length, 0, `${moved.length} moves, the first: ${moved[0]}`)
         })

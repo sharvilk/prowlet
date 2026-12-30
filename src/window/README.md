@@ -151,8 +151,11 @@ a key will move, and each screen moved differently, so there is one rule for all
   Back to a pull request left on Ask opens its Review tab at the top. The Ask tab opens at its newest answer, and a new
   answer brings the end into view only when the reader was at the end.
 - **What is being read.** A row that comes in above the view would push everything down, so a redraw remembers the first
-  things in view by their `data-key` and puts the first that is still there back where it stood (`readingPlace` and
-  `holdReading` in `app.js`). At the very top of a page nothing is held: news shows there. The Ask tab keeps its own place.
+  rows and cards in view by their `data-key` (other keyed things only where there are none) and puts the first that is
+  still there back where it stood (`readingPlace` and `holdReading` in `app.js`). A row that alone moved, as when a
+  waiting pull request goes up to those under review, is not followed. A row's key names its pull request, never its
+  place in the list: a place would point to the next one after such a move. At the very top of a page nothing is held:
+  news shows there. The Ask tab keeps its own place.
 - **Focus is never under what sticks.** `fitStuck` measures the table heads or the tabs and the writing field; `main`
   keeps the top clear with `scroll-padding`, and what the field covers keeps clear of it with `scroll-margin`. The
   conversation is not a tab stop of its own.

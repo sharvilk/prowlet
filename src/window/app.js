@@ -512,33 +512,40 @@ function placeFolds(states) {
 const NOT_READ = '.column-side, thead, .pr-tabrow, .ask-foot'
 
 /**
- * What the reader has at the top of the view: the first few things there that a redraw draws again under the same key,
- * and where they stand. Empty at the very top of a page, where news is meant to push in, and on the Ask tab, which keeps
- * its own place.
+ * What the reader has at the top of the view: the first rows and cards there that a redraw draws again under the same
+ * key, and where they stand; other keyed things only where there is no such row. Empty at the very top of a page, where
+ * news is meant to push in, and on the Ask tab, which keeps its own place.
  */
 function readingPlace() {
   if (screen.scrollTop === 0 || screen.querySelector('#ask-input') !== null) return []
   const view = screen.getBoundingClientRect()
   const from = view.top + (parseFloat(window.getComputedStyle(screen).scrollPaddingTop) || 0)
-  const seen = []
+  const rows = new Map()
+  const others = []
   for (const one of screen.querySelectorAll('[data-key]')) {
     const { top, height } = one.getBoundingClientRect()
     if (height === 0 || top < from || top > view.bottom || one.closest(NOT_READ) !== null) continue
-    seen.push({ key: one.dataset.key, top })
-    if (seen.length === 8) break
+    const row = one.closest('tr, article')
+    if (row === null) others.push({ key: one.dataset.key, top })
+    else if (!rows.has(row)) rows.set(row, { key: one.dataset.key, top })
+    if (rows.size === 8) break
   }
-  return seen
+  return rows.size > 0 ? [...rows.values()] : others.slice(0, 8)
 }
 
-/** Puts the first of those that is still there back where it stood, so that a row added above it moves nothing. */
+/**
+ * Puts what was read back where it stood, so that a row added or taken away above it moves nothing. The first that is
+ * still there decides, unless it alone has moved: then that row went to another place, and the page does not follow it.
+ */
 function holdReading(seen) {
-  for (const { key, top } of seen) {
+  const moves = seen.flatMap(({ key, top }) => {
     const box = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect()
-    if (box === undefined || box.height === 0) continue
-    // less than half a pixel is rounding, which would add up over many redraws
-    if (Math.abs(box.top - top) > 0.5) screen.scrollTop += box.top - top
-    return
-  }
+    return box === undefined || box.height === 0 ? [] : [box.top - top]
+  })
+  const shared = moves.find((move, i) => moves.some((m, at) => at !== i && Math.abs(m - move) < 1))
+  const by = shared ?? moves[0] ?? 0
+  // less than half a pixel is rounding, which would add up over many redraws
+  if (Math.abs(by) > 0.5) screen.scrollTop += by
 }
 
 function show(nodes, { moveFocus }) {
