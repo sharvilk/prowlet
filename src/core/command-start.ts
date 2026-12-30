@@ -53,7 +53,7 @@ import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
-import { createSeatLook, readSeat } from './seatLook.js'
+import { createSeatLook, readAccount, readSeat } from './seatLook.js'
 import type { Aside } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
@@ -371,6 +371,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       const config = read.kind === 'text' ? read.config : state.config
       askMs = config.timeouts.askMs
       const io = await app.askIo(config)
+      // the account in force, for the cleaners, as before a review
+      await readAccount(context.ports, signal)
       return answerTurn(
         {
           ...io,

@@ -59,6 +59,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The e-mail address of the Claude account you are signed in with is taken out of everything PRowlet posts, sends or
+  prints for sharing, in code and drawings as in prose, also where `@` or the dots are written as entities or percent
+  signs. Claude Code can show a review that address. Other people's addresses are left as they are.
+
 - A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
 - Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
   that new commits arrived while the pull request was being read.

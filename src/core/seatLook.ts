@@ -9,10 +9,12 @@
 //                                   └ another                  noted, the check marked due, the loop woken
 //
 // The check itself is `scheduling.ts`'s, which asks Claude. PRowlet never switches accounts. Only the fingerprint is
-// kept: the address and the organisation are read, hashed and dropped, and are never logged, shown or put in an error.
+// stored: the address and the organisation are read and hashed, and are never logged, shown or put in an error. The
+// address is also held in memory as a fact of this computer, to be taken out of what PRowlet writes.
 // A look runs beside the loop, one at a time, so one that hangs holds up nothing; it ends at its own limit or a stop.
 
 import { ask, checkContext, parseClaudeStatus } from './init-checks.js'
+import { useAccountEmail } from './localFacts.js'
 import type { Clock, Ports } from './ports.js'
 import { inQuietHours } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
@@ -30,14 +32,15 @@ const LOOK_GRACE_MS = 2_000
 const API_KEY = /api.?key/i
 
 /**
- * The fingerprint of the account signed in to `claude` now, or null when it cannot be told: signed out, an API key, an
- * answer that is not the JSON expected or names neither an address nor an organisation, a run that failed, timed out or
- * was stopped, or no `claude`. Run like the sign-in check of `init` and `doctor`. It never rejects.
+ * What `claude auth status` says of the account signed in now, or null when there is none to speak of: signed out, an
+ * API key, an answer that is not the JSON expected, a run that failed, timed out or was stopped, or no `claude`. Run like
+ * the sign-in check of `init` and `doctor`. The account's address becomes a fact of this computer (localFacts.ts), so
+ * nothing PRowlet writes from then on holds it. It never rejects.
  */
-export async function readSeat(
-  ports: Pick<Ports, 'processes' | 'setup' | 'fingerprint'>,
+export async function readAccount(
+  ports: Pick<Ports, 'processes' | 'setup'>,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<Record<string, unknown> | null> {
   try {
     const { claude, serviceEnv } = await checkContext(ports)
     if (claude === undefined || signal.aborted) return null
@@ -50,10 +53,28 @@ export async function readSeat(
     const fields = status.ok ? parseClaudeStatus(status.stdout) : null
     if (fields === null || fields['loggedIn'] === false) return null
     if (API_KEY.test(String(fields['authMethod']))) return null
-    const [email, org] = [fields['email'], fields['orgId']].map((value) =>
-      typeof value === 'string' && value !== '' ? value : null,
-    )
-    if (email === null && org === null) return null
+    useAccountEmail(fields['email'])
+    return fields
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The fingerprint of the account signed in to `claude` now, or null when it cannot be told: nothing `readAccount` reads,
+ * or an answer that names neither an address nor an organisation. It never rejects.
+ */
+export async function readSeat(
+  ports: Pick<Ports, 'processes' | 'setup' | 'fingerprint'>,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const fields = await readAccount(ports, signal)
+  if (fields === null) return null
+  const [email, org] = [fields['email'], fields['orgId']].map((value) =>
+    typeof value === 'string' && value !== '' ? value : null,
+  )
+  if (email === null && org === null) return null
+  try {
     return ports.fingerprint(JSON.stringify([email, org]))
   } catch {
     return null

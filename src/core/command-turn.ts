@@ -28,6 +28,7 @@ import type { NotedLens } from './lensLine.js'
 import { shapeSentence } from './bigPlan.js'
 import { REVIEW_STARTED } from './rowFigures.js'
 import { sameLogin } from './account.js'
+import { readAccount } from './seatLook.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
 import type { CommandContext } from './commands.js'
@@ -1122,6 +1123,9 @@ export async function claimAndReview(
         : started,
   })
   const { standAside } = aside
+  // Claude Code can put the signed-in account's address into the model's context: it is read before every review, so
+  // the account in force is known to the cleaners.
+  await readAccount(context.ports, stop)
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   // never approved, so nothing of the approval path is prepared or paid for

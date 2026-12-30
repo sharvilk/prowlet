@@ -1,6 +1,8 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { NO_FACTS, thisComputer, useThisComputer } from '../../src/core/localFacts.js'
+import { LOOK_TIMEOUT_MS } from '../../src/core/seatLook.js'
 import { failureSentence } from '../../src/core/history.js'
 import type { UsagePause } from '../../src/core/usageLimit.js'
 import { runClearCheck } from '../../src/core/runner.js'
@@ -485,6 +487,74 @@ describe('prowlet start', () => {
     assert.deepEqual([r.state.acquired, r.state.released, r.listeners()], [1, 1, 0])
     assert.deepEqual(store.listJobs(['done']).length, 2)
   })
+
+  it('reads who is signed in to claude before each review, so its address is known to the cleaners', async () => {
+    useThisComputer(NO_FACTS)
+    const r = rig()
+    enqueue(1)
+    enqueue(2)
+    let asked = 0
+    r.setup.programs.find = (name) => Promise.resolve(`/bin/${name}`)
+    r.state.program = () => {
+      const email = `owner${++asked}@example.com`
+      return Promise.resolve({
+        exit: { code: 0, signal: null },
+        stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email }),
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        killed: false,
+        truncated: false,
+      })
+    }
+    const known: (readonly string[])[] = []
+    r.state.reviewer = () => {
+      known.push(thisComputer().emails)
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 2)
+    await r.run('start')
+    assert.deepEqual(known, [['owner1@example.com'], ['owner1@example.com', 'owner2@example.com']])
+    useThisComputer(NO_FACTS)
+  })
+
+  const answered = (over: Partial<Awaited<ReturnType<ProcessPort['run']>>>) =>
+    Promise.resolve({
+      exit: { code: 0, signal: null },
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      aborted: false,
+      killed: false,
+      truncated: false,
+      ...over,
+    })
+
+  for (const [name, found, program] of [
+    ['there is no `claude` to ask', false, undefined],
+    ['the program cannot be started', true, () => Promise.reject(new Error('spawn failed'))],
+    ['it hangs and is ended at its limit', true, () => answered({ timedOut: true, killed: true })],
+    ['it answers with something else', true, () => answered({ stdout: 'oops' })],
+  ] as const) {
+    it(`reviews as ever when ${name}`, async () => {
+      useThisComputer(NO_FACTS)
+      const r = rig()
+      enqueue(1)
+      const limits: (number | undefined)[] = []
+      if (found) r.setup.programs.find = (file) => Promise.resolve(`/bin/${file}`)
+      r.state.program = (_file, _args, options) => {
+        limits.push(options.timeoutMs)
+        return program!()
+      }
+      r.state.reviewer = () => Promise.resolve(ok(0))
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.deepEqual(r.reviewed, ['acme/api#1'])
+      assert.equal(store.listJobs(['done']).length, 1)
+      assert.deepEqual(limits, found ? [LOOK_TIMEOUT_MS] : [])
+      assert.deepEqual(thisComputer().emails, [])
+    })
+  }
 
   it("sleeps until the earlier of a wait's end and the next poll, and reviews when it ends", async () => {
     const r = rig()

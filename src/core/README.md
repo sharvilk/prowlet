@@ -842,7 +842,8 @@ turn, and `rest()` (below) wakes it in time for the check, also while the watch 
    ended by a stop ────────────────► nothing
 ```
 
-**Another account** (`seatLook.ts`). The service also looks at who is signed in, so a switch does not wait out the 15
+**Another account** (`seatLook.ts`; `readAccount`, which reads the answer, also runs before every review and question
+so that the account's address is taken out of what is written). The service also looks at who is signed in, so a switch does not wait out the 15
 minutes. The loop kicks the look at the top of every turn and never waits for it.
 
 ```text
@@ -2689,6 +2690,7 @@ rooted path, which no diff holds; the one rejection left is a folder glued to an
 
 ```text
  the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
+ `claude auth status`, before every review and question ─► useAccountEmail(address)
                                                              │
  model's answer ─► validateFindings ─► cleaners ─► redactSecrets, then redactHomePaths:
                                                              │  checkout path ─► repository path (not counted)
@@ -2709,6 +2711,7 @@ Every field a model wrote had that rule when it was read.
 
 | Kind (marker suffix) | Taken out | Example |
 | --- | --- | --- |
+| `account-email` | the e-mail address of the Claude account signed in, by value | `riley@example.com`, `Riley&#64;example%2Ecom` |
 | `home-path` | this Mac's home folder, by value; a home path of any computer, by shape | `coverage/Users/riley/x`, `/Users/morgan/x`, `~/x` |
 | `temp-path` | the temporary folder and, on macOS, the folder above it; any other `/var/folders/xx/yyyy` that no letter, digit or folder name stands right before; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
 | `state-path` | the state folder and `CLAUDE_CONFIG_DIR` | `x/Volumes/Work/prowlet/state.db` |
@@ -2734,6 +2737,17 @@ which is taken from any text. Any other name (`dev-server`, `atlas`,
 `riley-mbp`) is taken only as `user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server"
 stays. That a name holds the account's is no reason: accounts are called `dev`, `mac` or `max`, and a rule for it changed
 up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is the account `root`.
+
+**The account's address.** Claude Code can put the signed-in account's e-mail address into the model's context, and the
+prose cleaners remove links, not addresses, so it is a fact of this computer like any other. `claude auth status` is
+read before every review and every question (`readAccount` in `seatLook.ts`), during a usage-limit wait, and by the
+`init` and `doctor` sign-in check, so a switched account is known before its first answer is cleaned. It is held in
+memory only, the newest four (an account switched away from is still the owner's), and is never stored or logged. It is
+taken out in any letter case, also with `@` and the dots written as an entity or percent sign, in prose, evidence,
+suggestions and drawings alike, also where the pull request's own diff holds it: the owner's address is not repeated in
+a review because it stands in the code. Other people's addresses stay, also one that only contains the owner's
+(`xriley@example.com`, `riley@example.com.au`). Signed out, an API key, or an answer without an address: nothing
+changes. The address git is configured with is not read anywhere and so is not looked for.
 
 **Left alone:** the account name alone (`chown riley /app`, `/tmp/riley`, `"user":"riley"`), `/usr/local/bin`, `/tmp/x`,
 `/api/users/42`, `/Volumes/Installer`, `HOSTNAME=redis`, `-Users-tab`. `<temp>/prowlet-workspaces/run-x/tree/src/a.ts`
