@@ -807,6 +807,21 @@ describe('what happened since, on Changes asked and Approved', () => {
     )
   })
 
+  it('calls an approval over once the same job approved the commit again, unless the pull request is merged', async () => {
+    const twice = (jobId: number, state: 'open' | 'merged'): number => {
+      const n = note({ kind: 'approved', counts: null, jobId, createdAt: T0 - 3 * HOUR })
+      note({ kind: 'approved', counts: null, jobId, number: n, createdAt: T0 - 2 * HOUR })
+      store.noteHeadSeen('acme/api', n, HEAD, T0 - MIN, state)
+      return n
+    }
+    const open = twice(501, 'open')
+    const merged = twice(502, 'merged')
+    const doc = await getJson<Finished>('/api/lists/approved')
+    const words = (n: number) => doc.rows.filter((r) => r.number === n).map((r) => r.since?.word)
+    assert.deepEqual(words(open), ['no change', 'approval withdrawn'], 'newest first')
+    assert.deepEqual(words(merged), ['merged', 'merged'])
+  })
+
   it('ignores a read made before PRowlet spoke: a pull request closed, then reopened and approved again, is not "closed"', async () => {
     const reopened = note({ kind: 'approved', counts: null, createdAt: T0 - 10 * MIN })
     store.noteHeadSeen('acme/api', reopened, HEAD, T0 - HOUR, 'closed')

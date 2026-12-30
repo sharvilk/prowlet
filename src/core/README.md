@@ -2831,7 +2831,8 @@ No text from the model or from the pull request is ever in a decision.
 | `files_unknown` | The list of changed files was empty or unknown, so it needs your own review. |
 
 A `steered_tool_call` review says which pass asked for which tool, in its history line (`; the correctness pass asked for a
-tool it may not use: Bash`) and on the pull request page under "How it was read", from the record (`refusedTools.ts`).
+tool it may not use: Bash`) and on the pull request page under "How it was read", from the record (`refusedTools.ts`). A
+review held because a pass tried to read outside the checkout has the same reason and names no tool.
 
 ### The approval switch
 
@@ -4425,9 +4426,11 @@ review's deeper reading was not started and left unfinished, and the safety scan
 records, and the scan sentence on a review of that commit). The review must also have read the pull request against the
 base branch it has now (`sameBase`): the record keeps it as `coverage.baseRef`, the publish step compares the job's with
 the one it reads right before the take-back, and a branch that is not known (a record made before it was kept) is another
-one. A base that was changed and changed back is the same one. **A change of base alone queues nothing for a request**
-(only an approval is followed up for it), so after a retarget with no new commit the request stands until a new commit,
-a review you ask for, or the pull request ends. The publish step fills it from the review it is writing up,
+one. A base that was changed and changed back is the same one. **After a change of base the commit is read again**: while
+the request stands, the head-move pass queues the finished job of the present commit once more when it read another base
+(`requeueForNewBase`, once for each change, after the quiet period, never for a draft or while PRowlet is paused). That
+review takes the request back, or leaves it with the history line "nothing new posted; PRowlet's request for changes on
+this commit still stands"; it sends no second notice and no second request. The publish step fills it from the review it is writing up,
 the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
 and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
 
@@ -5286,8 +5289,8 @@ unsettled `unconfirmed` approval hold (an approval may be live: the same sentenc
 unless it is you asking and GitHub shows PRowlet's own approval, by the review id on the job, as `DISMISSED`: by a branch
 rule, by you, or by PRowlet itself. The command asks once (`approvalToCheck` names the review). Then the approval is
 recorded as over (`approval_settled_at`, its approval record and holds gone) and the job is queued like any other; every
-approval gate, hold and last look runs again, and an approval you gave by hand since still holds PRowlet back. A list that
-cannot be read, or no stored login, answers `approval-unknown` and changes nothing. A review id that is not listed, another
+approval gate, hold and last look runs again. (Asking for the review lifts the gate that otherwise keeps PRowlet from
+speaking after a review of your own, so it may approve beside an approval you gave by hand.) A list that cannot be read or is longer than what is read, or no stored login, answers `approval-unknown` and changes nothing. A review id that is not listed, another
 account's, or any other state is the old answer. An approval that was never confirmed has no review id to ask about, so it
 stays `approval-may-be-live`. A job keeps an earlier approval marked as over until another approval is its outcome, and only
 the newer of two approval notices of one job counts as standing. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a

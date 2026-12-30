@@ -1022,7 +1022,8 @@ describe('asked again after PRowlet’s approval of the head was dismissed', () 
     assert.deepEqual(t.logs, ['logged'])
   })
 
-  it('does not go over an approval the owner gave by hand since', async () => {
+  // asking for the review after it lifts this gate: publishStep-ownAsk.test.ts
+  it('does not go over an approval the owner gave by hand, unless they asked for the review since', async () => {
     const byHand = { id: 10, state: 'APPROVED', user: { login: OWNER }, body: 'fine by me' }
     const t = build({ ...APPROVE, asked: 1, reviews: [dismissed, byHand], outcome: outcomeOf() })
     await t.step()

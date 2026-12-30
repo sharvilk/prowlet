@@ -46,7 +46,7 @@ import type { CommandContext } from './commands.js'
 import { settleIfGone } from './changeRequests.js'
 import type { ApprovalAnswer, WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
-import { findViewerReviews, listReviews } from './publishFacts.js'
+import { findViewerReviews, listAllReviews } from './publishFacts.js'
 import { resolveRepo } from './watch-scope.js'
 import { gate } from './gate.js'
 import { getPull } from './github-api.js'
@@ -108,7 +108,8 @@ async function askApproval(
   const { login } = store.getState()
   if (login === null) return { ...found, answer: 'unknown' }
   try {
-    const reviews = await listReviews(context.ports.app.github(), repo, number)
+    // a list cut short may miss the review asked about, so it says as little as one that cannot be read
+    const reviews = await listAllReviews(context.ports.app.github(), repo, number)
     if (reviews === null) return { ...found, answer: 'unknown' }
     const dismissed = reviews.some(
       (review) =>

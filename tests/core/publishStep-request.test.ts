@@ -1029,6 +1029,21 @@ describe('a request recorded just before its outcome was', () => {
     assert.deepEqual([t.w.changed(), t.w.commented(), t.w.created()], [[], [], []])
   })
 
+  it('read again for a new base branch, it stands without a second notice; unread, the notice is sent', async () => {
+    const again = { ...ASKS, requestRow: standing, reviews: [own] }
+    const quiet = await build({ ...again, told: true }).step()
+    assert.equal(
+      quiet.note,
+      "nothing new posted; PRowlet's request for changes on this commit still stands",
+    )
+    assert.equal(quiet.notification, undefined)
+    assert.deepEqual([quiet.requested, quiet.reviewId], [true, 91])
+    assert.equal(quiet.outcome?.kind, 'posted')
+    for (const told of [false, 'throws'] as const) {
+      assert.equal((await build({ ...again, told }).step()).notification?.kind, 'posted')
+    }
+  })
+
   it('a standing row of another review is not claimed: the review there is read as a Comment of PRowlet’s', async () => {
     const t = build({ ...ASKS, requestRow: { ...standing, reviewId: 77 }, reviews: [own] })
     const step = await t.step()

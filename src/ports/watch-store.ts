@@ -3516,7 +3516,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         const changed = run(
           `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, rereview = 1, base_ref = ?, base_sha = ?,
              last_failed_at = NULL, gave_back = 0, updated_at = ?, revived_at = ?
-           WHERE id = ? AND state = 'done' AND dry = 0 AND outcome = 'approved' AND approval_settled_at IS NOT NULL`,
+           WHERE id = ? AND state = 'done' AND dry = 0 AND (outcome = 'approved' AND approval_settled_at IS NOT NULL
+             OR EXISTS (SELECT 1 FROM change_requests c WHERE c.repo = lower(jobs.repo) AND c.number = jobs.number AND c.state = 'standing'))`,
           baseRef,
           baseSha,
           now,

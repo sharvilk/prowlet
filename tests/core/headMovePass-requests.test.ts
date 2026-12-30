@@ -1839,14 +1839,50 @@ describe('a request after the pull request was given another base branch', () =>
     assert.deepEqual([report.queued, dismissals(r)], [1, []])
   })
 
-  it('stays, with nothing queued, when only the branch changed: the owner asks for the review', async () => {
+  it('reads the same commit again, once, when only the branch changed', async () => {
     const r = rig({ quietMinutes: 0 })
     r.pulls.set(1, { baseRef: 'release', users: [] })
     r.reviews.set(1, [requestReview(OLD)])
     request(1)
-    store.dismissFinding({ ...dismissalOf(kept('F1')), number: 1 })
+    const before = store.listJobs().find((j) => j.number === 1)
     const report = await headMovePass(r.deps)
-    assert.deepEqual([report.queued, dismissals(r)], [0, []])
+    assert.deepEqual([report.queued, dismissals(r)], [1, []])
+    const job = store.listJobs().find((j) => j.number === 1)
+    assert.deepEqual([job?.id, job?.state, job?.baseRef], [before?.id, 'queued', 'release'])
     assert.equal(rowOf(1)?.state, 'standing')
+    assert.ok(
+      store
+        .listEvents(50)
+        .some((e) =>
+          /the base branch changed while PRowlet's request for changes stands$/.test(e.detail),
+        ),
+    )
+    assert.equal((await headMovePass(r.deps)).queued, 0, 'once for each change')
   })
+
+  it('reads the commit that fixed it again when the branch changed while that review ran', async () => {
+    const r = rig({ quietMinutes: 0 })
+    r.pulls.set(1, { head: NEW, baseRef: 'release', users: [] })
+    r.reviews.set(1, [requestReview(OLD)])
+    later('main')
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, dismissals(r)], [1, []])
+    assert.equal(store.listJobs().find((j) => j.headSha === NEW)?.state, 'queued')
+  })
+
+  for (const [name, setup] of [
+    ['a draft', { pull: { draft: true } }],
+    ['a paused PRowlet', { paused: true }],
+    ['a commit that was read against this base', { pull: { baseRef: 'main' } }],
+  ] as const) {
+    it(`queues nothing for ${name}`, async () => {
+      const r = rig({ quietMinutes: 0 })
+      r.pulls.set(1, { baseRef: 'release', users: [], ...('pull' in setup ? setup.pull : {}) })
+      r.reviews.set(1, [requestReview(OLD)])
+      request(1)
+      if ('paused' in setup) store.patchState({ paused: true, pausedAt: T0 })
+      assert.equal((await headMovePass(r.deps)).queued, 0)
+      assert.equal(rowOf(1)?.state, 'standing')
+    })
+  }
 })

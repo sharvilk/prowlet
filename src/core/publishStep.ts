@@ -263,6 +263,8 @@ export type RequestStepInput = {
   dismissedByOwner: () => boolean
   /** Whether a notice about this pull request already said this sentence to the owner. */
   toldBefore?: (sentence: string) => boolean
+  /** Whether the owner was already told of this review of PRowlet's; absent counts as not. */
+  told?: (reviewId: number) => boolean
   /** The pull request's live ledger row, or null; it throws when the database cannot be read. */
   live: () => StoredChangeRequest | null
   /** The review ids of PRowlet's own requests on the pull request; it throws when the database cannot be read. */
@@ -1444,7 +1446,8 @@ function ownNotice(
 function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishStepResult {
   const matters = ownMatters(p)
   const did = dry ? 'would post nothing' : 'nothing posted'
-  // under "post" the owner expects a Comment, so its absence is always told, with why
+  // under "post" the owner expects a Comment, so its absence is told, with why. A head that moves between this and the
+  // write is left to the review of the new commit and to the history
   if (input.ownPulls !== 'post') {
     return ownNotice(input, p, matters, `${did}; it is your own pull request`, dry)
   }
@@ -1563,6 +1566,8 @@ const whyWords = (decision: Decision): string => DECISION_WORDS[decision.reason]
 
 const REQUEST_FOUND_NOTE =
   'changes requested; the request was already on the pull request and is now recorded'
+const REQUEST_STANDS_NOTE =
+  "nothing new posted; PRowlet's request for changes on this commit still stands"
 
 /** Whether the reason can stop holding without the pull request's head moving. */
 const liftsByItself = (why: NotApprovedWhy | undefined): boolean =>
@@ -2233,6 +2238,7 @@ function requested(
   p: Plan,
   reviewId: number,
   note: string = SENTENCES.requested,
+  tell = true,
 ): PublishStepResult {
   try {
     input.requests?.record(reviewId)
@@ -2240,11 +2246,15 @@ function requested(
     // the review exists; the pass finds it by its marker
   }
   return {
-    notification: reviewNotification(input, reviewId, {
-      kind: 'posted',
-      counts: countsOf(p.findings),
-      summary: requestSummary(p),
-    }),
+    ...(tell
+      ? {
+          notification: reviewNotification(input, reviewId, {
+            kind: 'posted',
+            counts: countsOf(p.findings),
+            summary: requestSummary(p),
+          }),
+        }
+      : {}),
     ...outcomeFor(input, p, 'posted', reviewId),
     note,
     events: [],
@@ -2291,7 +2301,19 @@ async function adoptedRequest(
   ) {
     return null
   }
-  return requested(input, p, reviewId, REQUEST_FOUND_NOTE)
+  // the same commit read again, for a new base branch: the request still holds, and the owner knows of it
+  return row.state === 'standing' && toldOf(requests, reviewId)
+    ? requested(input, p, reviewId, REQUEST_STANDS_NOTE, false)
+    : requested(input, p, reviewId, REQUEST_FOUND_NOTE)
+}
+
+/** Whether the owner was told of this review; unknown counts as not, so a notice is sent twice and never lost. */
+function toldOf(requests: RequestStepInput, reviewId: number): boolean {
+  try {
+    return requests.told?.(reviewId) === true
+  } catch {
+    return false
+  }
 }
 
 /** An approval was posted (or found already posted): tell the owner, and record it so a later push withdraws it. */

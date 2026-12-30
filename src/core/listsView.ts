@@ -482,9 +482,13 @@ export function finishedDocument(
   const total = counts[FINISHED_LISTS[name].count]
   const withSince =
     sinceOf !== undefined && (name === 'changes' || name === 'requested' || name === 'approved')
+  const approvedSince = new Set<number>()
   const listed = rows.map((n) => {
     const item = itemOf(n, now)
-    const since =
+    // newest first: an older approval by the same job was over before the job could approve the commit again
+    const replaced = n.kind === 'approved' && n.jobId !== null && approvedSince.has(n.jobId)
+    if (n.kind === 'approved' && n.jobId !== null) approvedSince.add(n.jobId)
+    const found =
       withSince &&
       (n.kind === 'posted' || n.kind === 'approved') &&
       n.repo !== null &&
@@ -498,6 +502,10 @@ export function finishedDocument(
             number: n.number,
           })
         : null
+    const since: Since | null =
+      withSince && replaced && found?.word !== 'merged' && found?.word !== 'closed'
+        ? { word: 'approval withdrawn', asOf: found?.asOf ?? null }
+        : found
     return { n, item, since }
   })
   return {
