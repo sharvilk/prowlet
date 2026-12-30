@@ -212,7 +212,7 @@ describe('the page from a stored review', () => {
     assert.equal(kept.length, 3, 'two kept cards and the refuted one inside details')
     const details = nodesOf(block.children, (n) => n.tag === 'details')[0]
     assert.ok(details)
-    assert.ok(textOf(details).includes('1 finding the verifier refuted'))
+    assert.ok(textOf(details).includes('1 finding that did not hold up'))
     assert.ok(textOf(details).includes('A refuted one'))
     assert.equal(nodesOf(details.children, (n) => n.tag === 'article').length, 1)
   })
@@ -383,8 +383,10 @@ describe('the pass-by-pass panel', () => {
     const gate = nodesOf([panel], (n) => n.attrs['class'] === 'gate')[0]
     assert.ok(gate)
     assert.ok(textOf(gate).startsWith('Gate: Left to you'))
-    assert.ok(textOf(gate).includes('A finding above a nit stood after the verifier'))
-    assert.ok(textOf(gate).includes('Left a private draft for you.'))
+    assert.ok(
+      textOf(gate).includes('After the last check, at least one finding was more than a nit'),
+    )
+    assert.ok(textOf(gate).includes('Left you a private draft.'))
     assert.ok(textOf(panel).includes('3 passes · 1 m 25 s'))
   })
 
@@ -1336,7 +1338,7 @@ describe('findings as the write-up counted them', () => {
     const text = allText(nodes)
     assert.ok(text.includes('1 question'))
     assert.ok(text.includes('checked, not sure'))
-    assert.ok(text.includes('1 finding the verifier refuted'))
+    assert.ok(text.includes('1 finding that did not hold up'))
     assert.ok(text.includes('1 major · 1 question'))
   })
 })
@@ -1394,7 +1396,7 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.equal(nodesOf([pull.findingCard(aside)], (n) => n.tag === 'a').length, 0)
   })
 
-  it('names the note by its id on the card, and when only that finding held says so instead of "No finding stood"', () => {
+  it('names the note by its id on the card, and when only that finding held says so instead of "No findings"', () => {
     const text = allText(
       view({
         detail: detail({
@@ -1414,7 +1416,7 @@ describe('a finding one of the owner’s notes set aside', () => {
       }),
     )
     assert.ok(text.includes('Set aside by your note m-3f9a1c20.'))
-    assert.ok(text.includes('A finding was set aside by one of your notes, so none stands.'))
+    assert.ok(text.includes('One of your notes set a finding aside, so none is left.'))
     assert.equal(text.includes('No finding stood after the verifier.'), false)
   })
 })
@@ -1883,7 +1885,9 @@ describe('the page in each situation', () => {
     const nodes = done('approval')
     assert.equal(first(nodes, 'lbl'), 'Approved')
     assert.equal(first(nodes, 'page-back'), 'Approved')
-    assert.ok(first(nodes, 'tone-green').startsWith('Approved on GitHub. Nothing above a nit'))
+    assert.ok(
+      first(nodes, 'tone-green').startsWith('Approved on GitHub. After the last check, nothing'),
+    )
     assert.ok(first(nodes, 'tone-green').endsWith('Nothing is waiting on you here.'))
     assert.ok(classed(nodes, 's-approved').length > 0)
     assert.equal(classed(nodes, 'course-step').length, 3)

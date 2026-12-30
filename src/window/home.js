@@ -160,7 +160,6 @@ export function kpiStrip(inbox, now) {
   const cut = inbox.truncated ? '+' : ''
   const oldest = k.queue.oldestQueuedAt
   const today = k.today
-  const places = inbox.health.places ?? 1
   const cells = [
     {
       label: 'Needs you',
@@ -185,7 +184,7 @@ export function kpiStrip(inbox, now) {
     {
       label: 'Reviewed, last hour',
       value: number(k.reviewed.lastHour),
-      note: `${number(k.reviewed.arrivedLastHour)} asked, ${places > 1 ? `up to ${places} at once` : 'one at a time'}`,
+      note: `${number(k.reviewed.arrivedLastHour)} new ${k.reviewed.arrivedLastHour === 1 ? 'request' : 'requests'}`,
     },
     k.wait.medianMs === null
       ? null
@@ -871,7 +870,7 @@ function tableOf(list, bodies) {
         head('wait', 'Waited'),
         head('took', 'Took'),
         head('cost', 'Cost'),
-        head('age', list === 'needs' ? 'Waiting' : 'Ended'),
+        head('age', list === 'needs' ? 'Waiting' : list === 'today' ? 'When' : 'Ended'),
         head('menu', h('span', { class: 'sr' }, 'Actions')),
       ),
     ),
@@ -1014,8 +1013,8 @@ function reviewNote(inbox, state) {
       ? `PRowlet stopped during these reviews. ${START_SERVICE} They run again.`
       : `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
     : several
-      ? 'PRowlet records each pass when its review ends, so the passes in progress are not shown.'
-      : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.'
+      ? 'What they find shows here as each review ends.'
+      : 'What it finds shows here when the review ends.'
   return h('p', { class: 'hm-pass-note' }, words)
 }
 
@@ -1325,7 +1324,9 @@ function endedCard(inbox) {
       'div',
       { class: 'hm-head' },
       h('h2', { id: 'done-h' }, 'Finished today'),
-      total === 0 ? null : h('span', { class: 'card-aside' }, `${number(without)} without you`),
+      total === 0
+        ? null
+        : h('span', { class: 'card-aside' }, `${number(without)} done without you`),
     ),
     total === 0
       ? h('p', { class: 'hm-quiet' }, 'No review has finished today.')

@@ -881,8 +881,16 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const figures = strip(
     [
       { label: 'In this group', value: number(doc.total), note: 'waiting on you now' },
-      { label: 'Repositories', value: number(distinct(rows, (r) => r.repo)), note: 'they are in' },
-      { label: 'Authors', value: number(distinct(rows, (r) => r.author)), note: 'who asked' },
+      {
+        label: 'Repositories',
+        value: number(distinct(rows, (r) => r.repo)),
+        note: 'with at least one',
+      },
+      {
+        label: 'Authors',
+        value: number(distinct(rows, (r) => r.author)),
+        note: 'who asked for your review',
+      },
       {
         label: 'Waiting longest',
         value: longestWait(rows, now),
@@ -1194,7 +1202,7 @@ const FINISHED_FIGURES = {
     {
       label: 'Not approved',
       value: number(doc.held?.count ?? 0),
-      note: 'got comments, and no approval',
+      note: 'got comments instead',
     },
   ],
   comments: (doc) => {
@@ -1238,9 +1246,9 @@ const FINISHED_FIGURES = {
         note: 'fixed, or no longer needed',
       },
       {
-        label: 'To fix first',
+        label: 'Serious findings',
         value: number(each.reduce((sum, r) => sum + mustFix(r.counts), 0)),
-        note: 'blockers and majors found',
+        note: 'blockers and majors',
       },
     ]
   },
@@ -1258,7 +1266,7 @@ function plainFigures(doc) {
     {
       label: 'Repositories',
       value: number(distinct(doc.rows, (r) => r.repo)),
-      note: 'they are in',
+      note: 'with at least one',
     },
     usedFigure(doc),
   ]
@@ -1495,7 +1503,7 @@ export function backlogView(doc, now, ui = newListsUi(null), health = null) {
     strip(
       [
         { label: 'In the backlog', value: number(doc.total), note: 'not reviewed' },
-        { label: 'Repositories', value: number(repos.length), note: 'they are in' },
+        { label: 'Repositories', value: number(repos.length), note: 'with at least one' },
         {
           label: 'Authors',
           value: number(distinct(doc.rows, (r) => r.author)),

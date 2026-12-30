@@ -1438,7 +1438,7 @@ describe('what happened since, on Changes asked and Approved', () => {
       'Still open5approved, not merged yet',
       'Merged3since the approval',
       'Taken back1PRowlet withdrew its approval',
-      'Not approved7got comments, and no approval',
+      'Not approved7got comments instead',
     ])
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
@@ -1463,7 +1463,7 @@ describe('what happened since, on Changes asked and Approved', () => {
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
     assert.equal(
       textOf(byClass(view, 'strip-cell')[3] ?? null),
-      'Not approved0got comments, and no approval',
+      'Not approved0got comments instead',
     )
   })
 })
@@ -1577,15 +1577,15 @@ describe('the figures over a list', () => {
   it("counts a group's page, with rows and with none", () => {
     assert.deepEqual(cells(lists.groupPageView(pageDoc(), NOW)), [
       'In this group3waiting on you now',
-      'Repositories2they are in',
-      'Authors1who asked',
+      'Repositories2with at least one',
+      'Authors1who asked for your review',
       'Waiting longest3 hsince PRowlet left it to you',
     ])
     const none = lists.groupPageView(pageDoc({ total: 0, rows: [], repos: [] }), NOW)
     assert.deepEqual(cells(none), [
       'In this group0waiting on you now',
-      'Repositories0they are in',
-      'Authors0who asked',
+      'Repositories0with at least one',
+      'Authors0who asked for your review',
       'Waiting longest–since PRowlet left it to you',
     ])
   })
@@ -1627,7 +1627,7 @@ describe('the figures over a list', () => {
       'Still asked1the request stands',
       'Merged1since the request',
       'Taken back1fixed, or no longer needed',
-      'To fix first3blockers and majors found',
+      'Serious findings3blockers and majors',
     ])
     assert.deepEqual(byClass(finished('requested', []), 'strip-value').map(textOf), [
       '0',
@@ -1650,7 +1650,7 @@ describe('the figures over a list', () => {
       assert.deepEqual(cells(finished(list, rows)), [
         'Reviews2in the last 24 hours',
         'Pull requests1one reviewed twice counts once',
-        'Repositories1they are in',
+        'Repositories1with at least one',
         'Used$1.50at API prices, not a bill',
       ])
       assert.deepEqual(byClass(finished(list, []), 'strip-value').map(textOf), [

@@ -210,13 +210,13 @@ describe('the Backlog figures and filter', () => {
   it('counts the backlog, its repositories, its authors and the longest it has been there', () => {
     assert.deepEqual(cells(lists.backlogView(two(), NOW)), [
       'In the backlog3not reviewed',
-      'Repositories2they are in',
+      'Repositories2with at least one',
       'Authors2who asked for your review',
       'Here longest5 hin the backlog',
     ])
     assert.deepEqual(cells(lists.backlogView(doc([]), NOW)), [
       'In the backlog0not reviewed',
-      'Repositories0they are in',
+      'Repositories0with at least one',
       'Authors0who asked for your review',
       'Here longest–in the backlog',
     ])

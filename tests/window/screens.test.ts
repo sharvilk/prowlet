@@ -503,12 +503,12 @@ describe('Usage', () => {
     const titles = strip.map((c) => String(c.attrs['title']))
     // the three periods, then one review on average
     assert.equal(cells.length, 4)
-    assert.match(cells[0] ?? '', /Today\$1\.502 reviews · 1\.2K output tokens/)
+    assert.match(cells[0] ?? '', /Today\$1\.502 reviews · 1\.2K tokens/)
     assert.match(titles[0] ?? '', /3 tries in all\./)
     assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews · /)
     assert.match(titles[1] ?? '', /10 tries in all\./)
     // a partial figure carries a plus, and its cell says why
-    assert.match(cells[2] ?? '', /Last 30 days\$99\.50\+9 reviews · 1\.2K\+ output tokens/)
+    assert.match(cells[2] ?? '', /Last 30 days\$99\.50\+9 reviews · 1\.2K\+ tokens/)
     assert.match(titles[2] ?? '', /40 tries in all\. At least this much: Claude did not report/)
     assert.match(cells[3] ?? '', /One review\$11\.06\+on average · /)
     assert.match(titles[3] ?? '', /At least this much/)
@@ -611,10 +611,12 @@ describe('Usage', () => {
       screens.dayWords(day(0, { costUsd: null }), '2026-12-07').includes('cost not reported'),
       true,
     )
-    assert.ok(
-      screens.dayWords(day(0, { partial: true }), '2026-12-07').endsWith(', some figures missing'),
-    )
-    assert.ok(said(nodes).includes('A paler bar is a day that cost at least this much.'))
+    assert.ok(screens.dayWords(day(0, { partial: true }), '2026-12-07').includes(': at least $'))
+    // only today is partial here, and its bar has a colour of its own: no bar is paler, so nothing explains one
+    const paler = 'A paler bar is a day whose whole cost is not known.'
+    assert.ok(!said(nodes).includes(paler))
+    const before = usageDoc({ daily: [day(0, { partial: true }), day(29, { day: '2026-12-07' })] })
+    assert.ok(said(screens.usageView(before, NOW)).includes(paler))
   })
 
   it('keeps a bar inside the chart and draws nothing for no share', () => {

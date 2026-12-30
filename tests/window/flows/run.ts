@@ -4094,8 +4094,7 @@ flow('several reviews at once', async ({ page, server }, step) => {
       "document.getElementById('screen').innerText.includes('waits for a free place')",
       'the reason a queued review waits',
     )
-    await has(page, 'the passes in progress are not shown')
-    await has(page, 'up to 2 at once')
+    await has(page, 'What they find shows here as each review ends.')
     await fits(page)
     await page.shot('at-once-home-700')
     // a narrow status bar drops the queue, so the count is read at full width

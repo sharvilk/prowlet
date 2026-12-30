@@ -412,12 +412,12 @@ data: a figure the records cannot give is not drawn.
 | --- | --- | --- | --- |
 | Needs you | the waiting items (a plus when the list was cut at 1000) and "N drafts, M your call", or "nothing waits on you" | the waiting items | |
 | In line | queued jobs, and under the number how long the oldest has waited ("longest waits 50 m"), else the backlog's size, else "nothing waits"; the cell opens Backlog while there is one. The age counts from when a job was found, or for a job you asked for or promoted from the backlog, from when it was last asked for (its last update), not from its original creation | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them would drown the real queue |
-| Reviewed, last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the jobs found in that time, "N asked" (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one at a time", or "up to N at once" with `reviews_at_once` above 1 | `listFinishedReviews`, `listArrivals` | |
+| Reviewed, last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the requests found in that time, "N new requests" (the pull requests the first start listed as backlog are never counted, even after one is promoted) | `listFinishedReviews`, `listArrivals` | |
 | Usual wait | the median from a request being found to its review starting (the same wait as the Waited column), over the last 24 hours (rolling); the cell reads "before a review starts" and its tooltip says how many reviews it is over | the start of each review finished `done` less when the job was found, dry runs left out | the whole cell when no finished review has a wait: none finished, or each was asked for again or promoted from the backlog (those are left out of the median, because their creation is not the request) |
 | Started today | the reviews started today against the daily limit ("of N a day"), with today's cost at API prices in its own cell, "Used today" (a plus, and a tooltip saying why, when partial); with no cost that cell is left out and this one says why: no pass has recorded a cost yet today, or Claude Code did not report a cost for the passes that ran | `health.today`, `schedule.daily_cap` | the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
 
 With `[schedule] reviews_at_once` above 1 the health block carries `places`, and the window says more. The status bar
-reads `2 of 3 reviewing`; "Reviewing now" says "passes in progress" when several run; each "Next in line" row and a
+reads `2 of 3 reviewing`; each "Next in line" row and a
 queued pull request's line add why it cannot start beside them (`waits for a free place`, `waits for its review now
 running`, `waits for the big review now running`, `waits for a review a restart left behind`, `tries again when the
 reviews beside it end`, `your own, leaving one place free`), and "your own, after your
@@ -452,7 +452,7 @@ hours; Needs you is the number waiting now. The page keeps the chosen tab and th
 | Pull request | the title, and under it the repository and number (the row's link), and the author for a waiting row when PRowlet has one |
 | Findings, or the reason | a bar for each finding and "1 blocker, 2 minor", else the sentence PRowlet recorded; "since 4:21 PM" for a review under way; for one in line why it waits, or "not started" |
 | Waited, Took, Cost | the row's `waitedMs`, `tookMs`, `costUsd` (a plus when `costPartial`). They are exact when the reply is made; for a review under way and one in line the page adds the time since. A review a stopped service left behind is not timed. A column with no figure in any row is not drawn |
-| Ended | how long ago: since it began waiting, or since it finished; "now" for a review under way |
+| When (Today), Waiting (Needs you), Ended (the others) | how long ago: since it began waiting, or since it finished; "now" for a review under way |
 | (menu) | Open in GitHub, Review again, and Dismiss for a waiting row. A notice about PRowlet itself has no link and no menu |
 
 The card, not the window, decides what there is room for: Took and Cost go below 740 px of card, Waited below 620 px,
@@ -476,8 +476,8 @@ is no "Post all": bulk posting was not chosen.
 hour), then "Reviewing now" with how long so far, the title, the pull request and since when. With nothing under review
 it says the owl's state, the time left of a usage limit or how many are in line, and the hold that applies or "Nothing is
 being reviewed right now." With two or more reviews at once each has a line with its own ring. Under it the next three in
-claim order ("Next in line. <hold>" while reviews are held), "and N more in line", and that the passes in progress are not
-shown, because PRowlet records each pass when its review ends. A stopped service says "Interrupted" and that the review
+claim order ("Next in line. <hold>" while reviews are held), "and N more in line", and that what a review finds
+shows when it ends (PRowlet records its passes then). A stopped service says "Interrupted" and that the review
 runs again; with the service out of reach it says "Reviewing when last read"; neither shows a running time.
 
 **Asked and reviewed.** A bar for the requests of each hour on the owner's clock and a line for the reviews, under the
@@ -633,7 +633,7 @@ The figures over each screen (`strip`):
 | Backlog | In the backlog, Repositories, Authors, Here longest |
 | Commented | Still open, Merged, Approved since, To fix first (open with a blocker or a major) |
 | Approved | Still open (approved, not merged), Merged, Taken back, Not approved |
-| Changes asked | Still asked, Merged, Taken back, To fix first (blockers and majors found) |
+| Changes asked | Still asked, Merged, Taken back, Serious findings (blockers and majors) |
 | No findings, Failed | Reviews, Pull requests, Repositories, Used (a plus, with why in its tooltip, when it is at least that much; a dash when no cost was reported) |
 
 A pull request listed twice (reviewed twice) counts once, by its newest row, in every figure that counts pull requests.
@@ -784,8 +784,8 @@ same days, from the start of the oldest one, and counts an attempt by when it st
 midnight is left out whole, never split), drawn against a scale of dollars at the left (zero, a third, two thirds and a
 round top that holds the tallest day) with a date each week below, and in steps of 5 percent, a nonzero share never empty
 (the page allows no inline style, so a bar's height is a class), today's in a light colour; each bar has a spoken label
-("Mon, Nov 9: $2.00 at API prices, 1 review, 2 tries"), also its tooltip. A paler bar is a day that cost at least what it
-shows, and today is not over ("today so far"; the cost so far stands beside the heading only once an attempt is recorded
+("Mon, Nov 9: $2.00 at API prices, 1 review, 2 tries"), also its tooltip. A paler bar is a day whose whole cost is not known ("at
+least $2.00"), which the line under the chart says only when there is one, and today is not over ("today so far"; the cost so far stands beside the heading only once an attempt is recorded
 today). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each row
 records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel says
 so. Limits, in plain sentences: the daily cap on reviews (from the inbox's Today figures) with how many are left today,

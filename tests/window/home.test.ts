@@ -255,9 +255,9 @@ describe('the five numbers', () => {
     assert.match(cells(idle)[1]?.text ?? '', /In line0nothing waits/)
   })
 
-  it('gives the reviews run in the last hour with the requests that arrived, and that reviews run one at a time', () => {
+  it('gives the reviews run in the last hour with the new requests of that hour', () => {
     const text = cells(inbox())[2]?.text ?? ''
-    assert.match(text, /Reviewed, last hour.*2.*3 asked, one at a time/)
+    assert.match(text, /Reviewed, last hour.*2.*3 new requests/)
   })
 
   it('gives the median wait with the window it is over, and leaves it out when no review has a wait', () => {
@@ -980,7 +980,7 @@ describe('what is being reviewed', () => {
     assert.equal(textOf(link ?? null), 'Job 7')
     assert.match(words(view), /acme\/api#7, since /)
     assert.match(words(view), /Reviewing now4 mso far/)
-    assert.match(words(view), /the pass in progress is not shown/)
+    assert.match(words(view), /What it finds shows here when the review ends\./)
     assert.doesNotMatch(words(view), /Nothing is being reviewed/)
   })
 
@@ -1167,7 +1167,7 @@ describe('done today', () => {
       ['Approved', '3'],
       ['No findings', '1'],
     ])
-    assert.match(words(view), /Finished today8 without you/)
+    assert.match(words(view), /Finished today8 done without you/)
     assert.match(words(view), /Waiting on you now: 3 drafts, 2 your call\./)
     assert.equal(textOf(byClass(view, 'hm-total')[0] ?? null), '11')
     assert.deepEqual(
@@ -1391,16 +1391,17 @@ describe('Home with several reviews at once', () => {
   it('says why the next one waits, passes in the plural and how many may run', () => {
     const text = words(render.homeView(data(3, 'big'), NOW))
     assert.match(text, /waits for the big review now running/)
-    assert.match(text, /the passes in progress are not shown/)
-    assert.match(words([render.kpiStrip(data(3), NOW)]), /up to 3 at once/)
+    assert.match(text, /What they find shows here as each review ends\./)
+    // how many may run is said by the status bar and Settings, not beside the reviews of the last hour
+    assert.doesNotMatch(words([render.kpiStrip(data(3), NOW)]), /at once/)
   })
 
   it('says how many run by what runs, also when only one place is left', () => {
     const text = words(render.homeView(data(undefined), NOW))
-    assert.match(text, /the passes in progress are not shown/)
+    assert.match(text, /What they find shows here as each review ends\./)
     assert.doesNotMatch(text, / places/)
     assert.doesNotMatch(text, /waits for/)
-    assert.match(words([render.kpiStrip(data(undefined), NOW)]), /one at a time/)
+    assert.match(words([render.kpiStrip(data(undefined), NOW)]), /3 new requests/)
   })
 })
 

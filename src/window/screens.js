@@ -389,13 +389,20 @@ function periodCell(label, t, reviews, window) {
       ? t.attempts === 0
         ? null
         : `tokens ${NOT_REPORTED}`
-      : `${compactCount(t.outputTokens)}${plus} output tokens`
+      : `${compactCount(t.outputTokens)}${plus} tokens`
   const tries = t.attempts > reviews ? `${plural(t.attempts, 'try', 'tries')} in all.` : null
   return {
     label,
     value: t.costUsd === null ? missingFigure(t) : `${dollars(t.costUsd)}${plus}`,
     note: [plural(reviews, 'review', 'reviews'), tokens].filter((w) => w !== null).join(' · '),
-    title: [window, tries, partial ? PARTIAL_WORDS : null].filter((w) => w !== null).join(' '),
+    title: [
+      window,
+      tries,
+      partial ? PARTIAL_WORDS : null,
+      tokens === null || t.attempts === 0 ? null : 'Tokens are what Claude wrote.',
+    ]
+      .filter((w) => w !== null)
+      .join(' '),
   }
 }
 
@@ -410,7 +417,7 @@ function averagePart(totals, reviews, days) {
       'on average',
       totals.outputTokens === null
         ? null
-        : `${compactCount(totals.outputTokens / reviews)}${plus} output tokens`,
+        : `${compactCount(totals.outputTokens / reviews)}${plus} tokens`,
     ]
       .filter((w) => w !== null)
       .join(' · '),
@@ -435,8 +442,10 @@ const dayName = (day) =>
 export function dayWords(d, today) {
   const when = d.day === today ? `${dayName(d.day)}, today so far` : dayName(d.day)
   if (d.attempts === 0) return `${when}: no review ran`
-  const cost = d.costUsd === null ? `cost ${NOT_REPORTED}` : `${dollars(d.costUsd)} at API prices`
-  return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'try', 'tries')}${d.partial && d.day !== today ? ', some figures missing' : ''}`
+  const least = d.partial && d.day !== today ? 'at least ' : ''
+  const cost =
+    d.costUsd === null ? `cost ${NOT_REPORTED}` : `${least}${dollars(d.costUsd)} at API prices`
+  return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'try', 'tries')}`
 }
 
 /**
@@ -510,7 +519,7 @@ function costChart(doc) {
     h(
       'p',
       { class: 'card-line' },
-      'A paler bar is a day that cost at least this much. The light one is today, which is not over.',
+      `${days.some((d) => d.partial && d.day !== today) ? 'A paler bar is a day whose whole cost is not known. ' : ''}The light bar is today, which is not over.`,
     ),
   ]
 }

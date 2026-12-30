@@ -2987,8 +2987,14 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       const cell = build(view).elements.find((e) => e.attrs['class'] === 'strip-cell')
       return String(cell?.attrs['title'])
     }
-    assert.equal(today(1), 'Since the start of your day. 1 try in all.')
-    assert.equal(today(2), 'Since the start of your day. 2 tries in all.')
+    assert.equal(
+      today(1),
+      'Since the start of your day. 1 try in all. Tokens are what Claude wrote.',
+    )
+    assert.equal(
+      today(2),
+      'Since the start of your day. 2 tries in all. Tokens are what Claude wrote.',
+    )
     assert.equal(today(0), 'Since the start of your day.')
   })
 
