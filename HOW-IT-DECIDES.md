@@ -79,13 +79,14 @@ nits out of the way, 10 with both.
 
 ### A file about secrets is not a secrets file
 
-**Not released yet.** `docs/SECRETS.md` or `src/secrets.ts` is decided like any document or source file. What still
-always needs you: `.env` files, keys and certificates, credential files and data named for secrets (json, yaml, txt and
-the like, or no ending), and everything in a `secrets/`, `.secrets/`, `.aws/` or `.ssh/` folder. The check of the text
-for secrets is unchanged, and the security scrutiny still looks at such a file.
+**Not released yet.** A document named for secrets, such as `docs/SECRETS.md` or `credentials.rst`, is decided like any
+other document. Every other file so named still always needs you: source, scripts and tests (`secrets.py`,
+`credentials.ts`), data, keys and `.env` files, and a name with more than the document's ending (`secrets.env.md`). So
+does everything in a `secrets/`, `.secrets/`, `.aws/` or `.ssh/` folder. The security scrutiny still looks at such a
+document.
 
-**Why.** The name of a standard about handling secrets held every pull request that touched it. When in doubt (a shell
-script, an unknown ending, a secrets folder) the file stays one.
+**Why.** The name of a standard about handling secrets held every pull request that touched it. A source file stays
+one because nothing reads the text of a change for secrets that may be in it.
 
 ### Three approval modes, and `balanced` is the default
 

@@ -325,19 +325,18 @@ function isInertDocument(p: string, chartRoots: string[]): boolean {
   return DOCUMENT_BASE_NAMES.test(name) || folders.includes('docs') || folders.includes('doc')
 }
 
-/** A program's source or test file, by its ending. Shell scripts are not listed: they often hold the values themselves. */
-const SOURCE_ENDING =
-  /\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|py|go|rb|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|ex|exs)$/
+/** A document named for secrets and nothing more: the name, then a document's ending. */
+const DOCUMENT_ABOUT_SECRETS = /^(secrets?|credentials?)\.(md|markdown|rst|adoc|asciidoc)$/
 
-/** Whether a lower-case path is a source file, or a document outside the folders tools load instructions from. */
-function isWrittenAbout(p: string): boolean {
-  const name = baseName(p)
-  if (SOURCE_ENDING.test(name)) return true
-  if (!isDocumentName(name) && !DOCS_TEXT_NAMES.has(name)) return false
-  return !p
-    .split('/')
-    .slice(0, -1)
-    .some((folder) => INSTRUCTION_FOLDERS.has(folder))
+/** Whether a lower-case path is such a document, outside the folders tools load instructions from. */
+function isAboutSecrets(p: string): boolean {
+  return (
+    DOCUMENT_ABOUT_SECRETS.test(baseName(p)) &&
+    !p
+      .split('/')
+      .slice(0, -1)
+      .some((folder) => INSTRUCTION_FOLDERS.has(folder))
+  )
 }
 
 /** Every kind whose own rule matches the path, in the order the rules are tried. The one list of risky paths. */
@@ -419,14 +418,14 @@ function* matchingKinds(
   ) {
     yield 'migration'
   }
-  // A name can say a file is ABOUT secrets without it holding any: a document or a source file so named is not a
-  // secrets file. Data so named, and anything in a folder of secrets or credentials, stays one.
-  const written = isWrittenAbout(p)
+  // A document can be ABOUT secrets without holding any, so one so named is not a secrets file. Every other file so
+  // named stays one (source and scripts too: nothing reads a change's own text for secrets), and so does everything in
+  // a `secrets`, `.secrets`, `.aws` or `.ssh` folder.
   if (
     /^\.env($|\.)/.test(name) ||
     /\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg|asc)$/.test(name) ||
     /^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.pub)?$/.test(name) ||
-    (!written && /^(secrets?|credentials?)(\.|$)/.test(name)) ||
+    (!isAboutSecrets(p) && /^(secrets?|credentials?)(\.|$)/.test(name)) ||
     /(^|[._-])(secrets?|credentials?)([._-][\w-]*)?\.(json|ya?ml|toml|env|ini|txt|properties)$/.test(
       name,
     ) ||

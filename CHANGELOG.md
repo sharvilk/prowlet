@@ -42,8 +42,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
 - A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
   `[rereview] quiet_minutes`.
-- A document or a source file that is only named for secrets (`SECRETS.md`, `secrets.ts`) no longer counts as a
-  secrets file, so it can be approved. Data, keys, `.env` files and folders of secrets are as before.
+- A document named for secrets (`SECRETS.md`, `credentials.rst`) no longer counts as a secrets file, so it can be
+  approved. Source files, scripts, data, keys, `.env` files and folders of secrets are as before.
 - A minor open question about whether the pull request does what it says is a plain minor question: it can follow the
   merge when the check says so. One about security still holds.
 - A Comment written while PRowlet's request for changes stands says so, also when that review would ask for nothing.

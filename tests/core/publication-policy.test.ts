@@ -3809,7 +3809,7 @@ describe('a bot is an author like any other', () => {
 describe('a file that is about secrets is not a secrets file', () => {
   const kindOf = (path: string) => sensitiveKind({ path, oldPath: null, changedLines: ['+x'] })
 
-  it('a document, a source file or a test file named for secrets', () => {
+  it('a document named for secrets', () => {
     for (const path of [
       'standards/SECRETS.md',
       'docs/secrets.md',
@@ -3818,18 +3818,30 @@ describe('a file that is about secrets is not a secrets file', () => {
       'docs/credentials.adoc',
       'CREDENTIALS.markdown',
       'services/api/SECRETS.md',
+      'credentials/secrets.asciidoc',
+    ]) {
+      assert.equal(kindOf(path), null, path)
+      assert.deepEqual(classifyPath(path), ['secrets'], `the scrutiny pass still looks: ${path}`)
+    }
+    assert.equal(kindOf('docs/passwords.rst'), null)
+  })
+
+  it('a source file, a script or a test so named: nothing reads a change’s own text for secrets', () => {
+    for (const path of [
       'src/secrets.ts',
       'src/secret.py',
+      'secrets.py',
+      'credentials.ts',
       'lib/credentials.rb',
       'pkg/secrets.go',
       'app/Secrets.java',
       'src/secrets.test.ts',
       'tests/credentials.spec.js',
-      'internal/store/secrets_test.go',
       'src/commands/secrets.ts',
+      'secrets.env.md',
+      'secrets.yaml.md',
     ]) {
-      assert.equal(kindOf(path), null, path)
-      assert.deepEqual(classifyPath(path), ['secrets'], `the scrutiny pass still looks: ${path}`)
+      assert.equal(kindOf(path), 'secrets', path)
     }
   })
 
