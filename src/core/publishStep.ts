@@ -241,6 +241,11 @@ export type RequestStepInput = {
   ownerSwitchNow: () => boolean
   /** Whether a request in this repository could not be taken back (its dismissal was refused); it throws when the ledger cannot be read. */
   stuck: () => boolean
+  /**
+   * Whether the ledger's newest row for this pull request, live or settled, is for the commit under review; it throws
+   * when the ledger cannot be read.
+   */
+  rowForHead: () => boolean
   /** The owner's dismissals of this pull request as they are now; it throws when they cannot be read. */
   dismissalsNow: () => readonly StoredDismissal[]
   /**
@@ -2212,8 +2217,9 @@ function posted(
 }
 
 /**
- * Whether the request's last look would let a request through were it not for the sentence that accepts the risk. A look
- * that cannot be made is a no, so nothing is claimed.
+ * Whether a request would have been written were it not for the sentence that accepts the risk: the request's last look
+ * lets it through, the reviews read whole and hold no request of PRowlet's own that the ledger does not know, and the
+ * ledger has no row for this commit. Anything in doubt is a no, so nothing is claimed.
  */
 async function keptFromAsking(
   input: PublishStepInput,
@@ -2230,7 +2236,15 @@ async function keptFromAsking(
       look,
       live,
     )
-    return why === null
+    const { requests, state } = input
+    if (why !== null || requests === undefined || state.login === null) return false
+    if (requests.rowForHead()) return false
+    const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
+    const reviews = await lookAllReviews(input.http, repo, input.job.number)
+    return (
+      Array.isArray(reviews) &&
+      findOrphanRequest(reviews, state.login, requests.ids()).kind === 'none'
+    )
   } catch {
     return false
   }

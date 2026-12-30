@@ -2494,7 +2494,8 @@ a request already stands, a finding that would ask but for the sentence still co
 such entries in `unasked`, and `asksInRecord` reads past the mark). The worst a false sentence can do is turn a request for changes into a Comment that still holds the
 approval. When a request was not made for this reason alone, that is, when the same review with those entries asking
 would request changes and the request's last look (`requestLook`) would let it through (not switched off, not stuck on
-an earlier request, not dismissed by the owner, no hidden character in the added code),
+an earlier request, not dismissed by the owner, no hidden character in the added code), the reviews read whole and
+hold no request of PRowlet's own that the ledger lacks, and the ledger has no row for this commit (`rowForHead`),
 the owner is told in the notice, the history line and the pull request's page: "PRowlet did not ask for changes because
 the description says a serious risk is accepted, so that is your call." A later review keeps the mark when its
 follow-up check copies the sentence again, or, where it was not asked, while the title, description and commit messages

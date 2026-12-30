@@ -1175,6 +1175,26 @@ describe('the accepted risk is named as the reason only when it is the reason', 
     ['the repository does not ask for changes', { requestChanges: false }],
     ['a request already stands', { requestRow: ROW }],
     ['a request may be on its way', { requestRow: { ...ROW, state: 'writing', reviewId: null } }],
+    ['the reviews cannot be read at the last look-up', { reviewsAtOrphanLook: { no: 'list' } }],
+    [
+      'the list of reviews is cut at the last look-up',
+      { orphanLookLink: '<https://elsewhere.example/next>; rel="next"' },
+    ],
+    ['the request’s row cannot be written', { requestLogged: 'throws' }],
+    ['a row was already written for this commit', { requestLogged: 'already' }],
+    [
+      'a request of its own that no record has is found on GitHub',
+      {
+        reviewsAtOrphanLook: [
+          {
+            id: 77,
+            state: 'CHANGES_REQUESTED',
+            user: { login: OWNER },
+            body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(sha(0x5e))}`,
+          },
+        ],
+      },
+    ],
     [
       'the change adds a hidden character',
       { outcome: { ...outcomeOf({ kept: [accepted()] }), diff: hidden } },

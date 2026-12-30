@@ -1424,6 +1424,8 @@ export async function claimAndReview(
           if (viewer === null || row === null) return
           await settleIfGone({ http: publishHttp, store, viewer, now: clock.now() }, row)
         },
+        rowForHead: () =>
+          store.newestChangeRequest(target.repo, job.number)?.headSha === job.headSha,
         dismissalsNow: () => store.listDismissals(target.repo, job.number),
         log: ({ repositoryId, findingKeys, headSha }) => {
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
