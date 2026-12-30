@@ -434,7 +434,7 @@ Pause stays in the top bar.
 
 **The table's tabs** (a toggle group, `aria-pressed`): Today, Needs you, Commented and Approved always; Changes asked,
 No findings, Failed and Your own only while they hold something (the first three also while on show), in the order
-Today, Needs you, Commented, Changes asked, Approved, No findings, Failed, Your own. The counts are those of the last 24
+Today, Needs you, Commented, Approved, Changes asked, No findings, Failed, Your own. The counts are those of the last 24
 hours; Needs you is the number waiting now. The page keeps the chosen tab and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
 
