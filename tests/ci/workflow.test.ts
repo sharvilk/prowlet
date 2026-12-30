@@ -1073,10 +1073,16 @@ describe('release.yml', () => {
     assert.match(verify, /merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/)
     assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile$/m)
     assert.match(verify, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
-    assert.match(
-      verify,
-      /run: pnpm stage$/m,
-      'pnpm stage passes --require-needles, so an empty secret fails closed',
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      scripts: { stage: string }
+    }
+    const check = verify.search(/^ {8}run: pnpm check$/m)
+    const staged = verify.search(/^ {8}run: node scripts\/stage-package\.mjs --require-needles$/m)
+    assert.ok(check > 0 && check < staged, 'the full check, then the staging gate')
+    assert.equal(
+      manifest.scripts.stage,
+      'pnpm check && node scripts/stage-package.mjs --require-needles',
+      'the two steps are what pnpm stage runs',
     )
     assert.match(
       verify,
@@ -1088,6 +1094,19 @@ describe('release.yml', () => {
     assert.match(verify, /node scripts\/changelog-section\.mjs "\$GITHUB_REF_NAME"/)
     assert.match(verify, /retention-days: 7/)
     assert.doesNotMatch(code(verify), /npm publish/)
+  })
+
+  it('gives the secret only to the three scripts that compare with it, each refusing to run without it', () => {
+    const steps = code(job(RELEASE, 'verify')).split(/^ {6}- /m)
+    const withSecret = steps.filter((step) => step.includes('secrets.LEAK_SCAN_EXTRA'))
+    assert.equal(withSecret.length, 3)
+    for (const step of withSecret) {
+      assert.match(
+        step,
+        /node scripts\/(leak-scan|stage-package|package-gate)\.mjs --require-needles/,
+      )
+      assert.doesNotMatch(step, /pnpm|npm /, 'no dev dependency runs with the secret')
+    }
   })
 
   it('hands the tarball hash to publish as a job output, and publish refuses a file that hashes otherwise', () => {

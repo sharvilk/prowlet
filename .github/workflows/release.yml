@@ -141,12 +141,17 @@ jobs:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
         run: node scripts/leak-scan.mjs --require-needles
 
-      # `pnpm stage` runs the full check, builds .stage/ and runs the package gate on it with --require-needles, so
-      # an empty LEAK_SCAN_EXTRA secret fails here instead of skipping the private check.
-      - name: Check, stage and run the package gate
+      # The two halves of `pnpm stage`, so that lint, the tests and the build, with every dev dependency, run without
+      # the secret in their environment.
+      - name: Run the full check
+        run: pnpm check
+
+      # Builds .stage/ from that build and runs the package gate on it with --require-needles, so an empty
+      # LEAK_SCAN_EXTRA secret fails here instead of skipping the private check.
+      - name: Stage and run the package gate
         env:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
-        run: pnpm stage
+        run: node scripts/stage-package.mjs --require-needles
 
       - name: Pack the staged folder, with the gate's own pack options
         id: pack

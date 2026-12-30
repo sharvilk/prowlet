@@ -17,7 +17,7 @@ npm command for a normal release. The pipeline is `.github/workflows/release.yml
                                 allowed), no admin bypass,
                                 one tag policy `v*.*.*` (scripts/check-release-gate.mjs); publish needs it
  verify   (contents: read)      tag = v + package.json version, commit is on main
-          runs the repo's code  leak scan of every tracked file, pnpm stage (check + package gate, needles required)
+          runs the repo's code  leak scan of every tracked file, pnpm check, then stage + package gate (needles required)
                                 npm pack .stage ─► tarball + SHA256SUMS + NOTES.md ─► artifact (7 days)
                                                       │
  publish  (environment: release, YOU APPROVE on GitHub; id-token: write; NO checkout, NO install)
@@ -101,7 +101,7 @@ Each of these stops the run before anything reaches npm:
 | --- | --- |
 | The tag is `v` plus the version in `package.json`, and the tagged commit is on `main` | verify |
 | Every tracked file is free of the private needles (`scripts/leak-scan.mjs --require-needles`) | verify |
-| Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, through `pnpm stage` |
+| Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, as the two halves of `pnpm stage`: `pnpm check` runs without the secret, only the staging gate has it |
 | `CHANGELOG.md` has a non-empty section for the version | verify |
 | The `release` environment has the owner as its only required reviewer, "Prevent self-review" off, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed, and the approval is the only human step) | release-gate, which publish needs |
 | The artifact holds exactly `prowlet-<version>.tgz`, `SHA256SUMS` (one line, naming that tarball) and `NOTES.md`, checked before any npm runs, and the tarball's SHA-256 equals the hash verify computed after scanning it, so what is published is what was scanned | publish |
