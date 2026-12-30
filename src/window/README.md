@@ -635,6 +635,7 @@ The figures over each screen (`strip`):
 | Approved | Still open (not seen merged or closed), Merged, Taken back, Not approved |
 | Changes asked | Still asked, Merged, Taken back, Serious findings (blockers and majors) |
 | No findings, Failed | Reviews, Pull requests, Repositories, Used (a plus, with why in its tooltip, when it is at least that much; a dash when no cost was reported) |
+| One repository's notes | Notes, Given to reviews, Findings set aside, Newest note |
 
 A pull request listed twice (reviewed twice) counts once, by its newest row, in every figure that counts pull requests.
 
@@ -741,7 +742,12 @@ these screens stacks in one column and scrolls as one.
 **Activity** (`/api/activity`). Every history row the store returned (the newest 200), newest first. Over it, four
 figures: how long ago the newest entry is, how many reviews finished among the entries read, how many were held up and
 how many failed. Each row shows its time in the owner's zone (`zone` in the reply), a label for its kind, the pull
-request when there is one, and PRowlet's fixed sentence. The time cell reads the clock (with the date once the row is not
+request when there is one, and PRowlet's fixed sentence. A row shows the sentence's first clause, which says what
+happened and what became of it, and keeps the rest behind "More", a `<details>` (opened by keyboard too, and left open
+over a redraw), so rows are one height; `splitDetail` in `screens.js` cuts it at each `; ` outside brackets. Rows of
+earlier versions keep their words and are cut the same way, with the clause that says what became of it left beside the
+first (`review done: 2 findings; posted a Comment review as review 7`). "Everything recorded" on a pull request's page
+shows every sentence whole. The time cell reads the clock (with the date once the row is not
 from today) and then how long ago; the full date and time is its title. Beside the table, Home's hours (asked and
 reviewed) are drawn from the inbox reply the page already holds. Tabs and pills filter by kind and by repository and
 combine; the counts on the chips count the rows the page holds (not the whole history). A row's `kind` falls into a chip:
@@ -753,7 +759,7 @@ combine; the counts on the chips count the rows the page holds (not the whole hi
 | Approvals | `approvals` |
 | Holds | `usage_limit`, `circuit_breaker`, `paused`, `request_reserve` |
 | Failures | `review_failed`, `unannounced_failures` |
-| Checks | a `pass` row that says what a check found (`found: ...`) |
+| Checks | a `pass` row that says what a check found (`checked GitHub: ...`; `found: ...` in older rows) |
 | Notices | everything else (a pass that is not a check, a notification, a resume, a dismissal, a note kept or removed, a head move, an unreadable config, a kind this page does not know) |
 
 A `dropped` row is written when a review the owner asked for is dropped (the pull request is no longer open, or the owner's
@@ -765,10 +771,10 @@ ran). Each drop is its own row. A job the owner did not ask for writes nothing.
 A note row (`note_added`, `note_removed`) belongs to a repository and to no pull request: the page shows the repository's name
 alone, never a number, and it is not a link. Its sentence has the note's id, never its text.
 
-The routine checks (one `found: ...` row per pass) are the Checks chip. Under All with no repository chosen, the ones that
-found nothing new (`found: N skipped` only) are hidden, with one line saying how many and a "Show them" link (and "Hide
+The routine checks (one `checked GitHub: ...` row per pass) are the Checks chip. Under All with no repository chosen, the ones that
+found nothing new (`checked GitHub: N skipped` only) are hidden, with one line saying how many and a "Show them" link (and "Hide
 them" once shown). Rows that follow each other with the same kind, pull request and sentence collapse into one row with a
-count and its time span ("found: 1 skipped · 6 times, 14:02 to 14:08"); two different sentences never collapse. The chips
+count and its time span ("checked GitHub: 1 skipped · 6 times, 14:02 to 14:08"); two different sentences never collapse. The chips
 count the rows read, hidden ones included.
 
 Holds get an amber bar and tag, failures a coral one. Empty: "Nothing has happened yet."; a filter that leaves nothing:
@@ -907,7 +913,8 @@ the entries PRowlet does not use and what a note does.
   yet is not listed, and the page says to keep its first note in a terminal (the write route's answer for such a
   repository stays 404). With no repository at all it says how to add the first note. When the folder
   itself cannot be listed, the screen says so in one sentence and nothing else (no empty state, no count).
-- `#/memory/<owner>/<repo>`: a table of the notes, newest first, so the notes a review is not given (only the newest 50 are)
+- `#/memory/<owner>/<repo>`: four figures (the notes kept, those a new review is told, the findings they set aside, the
+  newest note; "Unknown" where a figure cannot be read), then a table of the notes, newest first, so the notes a review is not given (only the newest 50 are)
   come last and say so. Columns: id; the text with how it was kept ("kept with prowlet remember", "kept when you
   dismissed a finding on acme/api#412", any other origin as written); written and last given to a review, each as the
   relative time with the date alone under it on one line (the date and time in full are the tooltip); reviews; findings

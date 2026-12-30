@@ -153,7 +153,7 @@ prowlet status
   background   installed and loaded
   account      @octo-owner (stays the same if you switch accounts in gh)
   last check   40 s ago
-  queue        0 reviewing · 2 queued · 1 backlog · 0 failed
+  queue        0 reviewing · 2 queued · 1 backlog · 1 failed in the last 24 h
   today        3 reviews, no daily cap   (with a limit set: 3 of 20 reviews (max_reviews_per_day in config.toml))
   trace        at medium effort; at xhigh effort before an approval   (or `; no second trace before an approval`; `off` for `trace = false`, still followed by the trace an approval needs; with `review_budget_usd` set, a sentence that an approval needs room for it)
   usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
@@ -332,26 +332,27 @@ failure. Together they are where a real `claude -p` limit's exit code, envelope 
 machine.
 
 What PRowlet did, oldest first, 50 rows by default, 1 to 1,000 with `--last`. A row is the time in your zone, the
-pull request and head when there is one, and a fixed sentence:
+pull request and head when there is one, and a fixed sentence whose first clause says what happened and what became
+of it, with the details after `; `, the most useful first. Rows written by earlier versions keep their old words:
 
 ```text
 $ prowlet log --last 4
-2026-11-25 13:00  found: 1 queued
+2026-11-25 13:00  checked GitHub: 1 queued
 2026-11-25 13:00  acme/api#412  1a2b3c4  review started
-2026-11-25 13:04  acme/api#412  1a2b3c4  used Claude, attempt 1: 3 passes, 34,821 output tokens, $2.97 API-equivalent
-2026-11-25 13:04  acme/api#412  1a2b3c4  review done: 2 findings
+2026-11-25 13:04  acme/api#412  1a2b3c4  used Claude: $2.97 at API prices; 3 readings; 34,821 output tokens
+2026-11-25 13:04  acme/api#412  1a2b3c4  reviewed, comments posted: 2 findings (review 4242)
 2026-11-25 13:05  you paused reviewing
 ```
 
-A review attempt that ran at least one pass also writes one `used Claude, attempt N: P passes, X output tokens, $Y
-API-equivalent` row (kind `review_usage`) as soon as the passes end, before the `review done` or `review failed` row,
-whatever the outcome. On the first start the pass that lists the open requests writes `N open requests seen at the first
+A review try that ran at least one pass also writes one `used Claude: $Y at API prices; P readings; X output tokens`
+row (kind `review_usage`; `used Claude on try 2: ...` from the second try on) as soon as the passes end, before the
+`reviewed` or `review failed` row, whatever the outcome. On the first start the pass that lists the open requests writes `N open requests seen at the first
 start; the ones that qualify are kept as backlog, not to be reviewed unless asked`; N counts everything the first search
-listed, including requests that are then skipped (drafts, your own, ...), which the `found:` row counts separately.
+listed, including requests that are then skipped (drafts, your own, ...), which the `checked GitHub:` row counts separately.
 
 Stored in the `events` table (the newest `history_rows_kept` kept, 20,000 until set): what a pass found as counts and what it reported once (first start,
 notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
-started, done, failed (the engine's own sentence, `given up after 3 attempts`), stopped, held by a usage limit, a request
+started, finished, failed (`review failed, given up after 3 tries:` and the engine's own sentence), stopped, held by a usage limit, a request
 from `review`, a pause or resume, and interrupted reviews put back. Nothing a pull request, GitHub or the model wrote is
 stored in it. Exit 0; `nothing has happened yet` when empty.
 
@@ -409,19 +410,19 @@ a 30-second timeout), and a second Ctrl-C does not force an earlier exit.
 
 ```text
 $ prowlet run --once
-pass: found: 1 queued; review: acme/api#412 1a2b3c4 done, 2 findings; left a private draft (gate_revise) as review 4242
+pass: found: 1 queued; review: acme/api#412 1a2b3c4 reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)
 $ prowlet run --once --dry
-pass: found: 1 queued; review: acme/api#413 5d6e7f8 done, 2 findings (dry run: nothing posted); would leave a private draft (gate_revise)
+pass: found: 1 queued; review: acme/api#413 5d6e7f8 reviewed in a dry run, would leave a private draft: 2 findings; the review found something to revise; nothing was posted
 $ prowlet run --once
 pass: nothing new; review: acme/api#9 failed: the review ran out of time; it stays queued
 ```
 
 After the review, the publish step decides what it is worth and writes it, as a private draft or, only on a repository that says `publish = "post"`, as a Comment review ("Publishing a review" in
-`core/README.md` has the whole flow, every outcome and every failure). Findings the cross-examiner called the same problem, in one file or several, are listed once, as the highest-ranked member plus one sentence naming where the others point; distinct issues on overlapping lines are posted separately. The count line, the title-only notice, the inline comments and the notification counts count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The words after the findings count say what happened:
-`left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `posted a Comment review as review <id>`, `the Comment was not posted (<why>); left a private draft as review <id>`, `needs you, no draft (<reason>)`,
-`found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
-`nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
-the pull request or the model. PRowlet writes one review per head: a private pending draft only the owner sees (with a footer saying PRowlet drafted it) or, where the owner turned posting on for the repository, that review submitted as a Comment (footer: posted by PRowlet for the owner). It never deletes a review. Where the owner opted a repository in (`request_changes = true` with `publish = "post"`, switch on), a review with a confirmed finding of the configured level is a request for changes instead of a Comment (one per pull request, recorded before it is written). From the window the owner can post the private draft as a Comment (the one existing pending review is submitted with the event fixed to COMMENT, after the checks in `core/postDraft.ts`). It approves only behind every gate of the approval path, which is switched on in the program (`APPROVAL_ENABLED`) and opt-in for each repository, and it dismisses only its own approval (when the head moved, the owner told it to stop, or the pull request closed without merging) and its own request for changes (when a later review finds none of what it rested on, the owner dismissed those findings, the owner told it to stop, or the pull request closed without merging).
+`core/README.md` has the whole flow, every outcome and every failure). Findings the cross-examiner called the same problem, in one file or several, are listed once, as the highest-ranked member plus one sentence naming where the others point; distinct issues on overlapping lines are posted separately. The count line, the title-only notice, the inline comments and the notification counts count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The line says what became of the review first
+(`reviewed, comments posted: 2 findings`, `reviewed, private draft left for you: ...`, `reviewed, approved: ...`,
+`reviewed, changes requested: ...`, `reviewed, nothing posted: ...`), then why in words, then the other details, and the
+review's id on GitHub last, in brackets. The reason comes from a fixed table of the publication policy's reasons
+(`DECISION_WORDS` in `core/history.ts`), never text from the pull request or the model. PRowlet writes one review per head: a private pending draft only the owner sees (with a footer saying PRowlet drafted it) or, where the owner turned posting on for the repository, that review submitted as a Comment (footer: posted by PRowlet for the owner). It never deletes a review. Where the owner opted a repository in (`request_changes = true` with `publish = "post"`, switch on), a review with a confirmed finding of the configured level is a request for changes instead of a Comment (one per pull request, recorded before it is written). From the window the owner can post the private draft as a Comment (the one existing pending review is submitted with the event fixed to COMMENT, after the checks in `core/postDraft.ts`). It approves only behind every gate of the approval path, which is switched on in the program (`APPROVAL_ENABLED`) and opt-in for each repository, and it dismisses only its own approval (when the head moved, the owner told it to stop, or the pull request closed without merging) and its own request for changes (when a later review finds none of what it rested on, the owner dismissed those findings, the owner told it to stop, or the pull request closed without merging).
 
 `--dry` makes the review and records it, and posts nothing: the job ends `done` with its findings count, the summary
 line and the history row end `(dry run: nothing posted)` followed by what the review would have done (`would leave a private

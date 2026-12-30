@@ -12,6 +12,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
+  first what happened and what became of it, then the details. A review's line ends with its id on GitHub, costs are
+  "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
+  they are.
+- Activity shows that first part of a row and keeps the rest behind "More".
+- `prowlet status`, `prowlet inbox` and the terminal UI count the reviews that failed in the last 24 hours, the same
+  number as the window's Failed list, and say nothing when there is none. `--json` has it as `health.failedLastDay`;
+  `health.queue.failed` is unchanged.
+- One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
+  the newest.
 - A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
   repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
   `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
