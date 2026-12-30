@@ -725,12 +725,12 @@ function attemptsCard(doc, now, keys) {
                   timed ? h('td', { class: 'num took' }, shortFigure(tookWords(a.tookMs))) : null,
                   h(
                     'td',
-                    { class: 'num tokens' },
+                    { class: `num tokens${a.totals.outputTokens === null ? ' unreported' : ''}` },
                     a.totals.outputTokens === null ? NOT_REPORTED : number(a.totals.outputTokens),
                   ),
                   h(
                     'td',
-                    { class: 'num' },
+                    { class: `num cost${a.totals.costUsd === null ? ' unreported' : ''}` },
                     a.totals.costUsd === null ? NOT_REPORTED : dollars(a.totals.costUsd),
                   ),
                 ),

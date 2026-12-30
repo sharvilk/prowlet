@@ -290,11 +290,12 @@ a.pbtn {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--space-12);
+    gap: 0 var(--space-10);
     padding: var(--space-6) 15px;
     border-bottom: 1px solid var(--line);
   }
-  .attempts tbody td {
+  /* over the table's own inset of a first and last cell: the row has the inset */
+  .attempts .grid tbody td {
     padding: 0;
     border: 0;
   }
@@ -318,7 +319,19 @@ a.pbtn {
     content: ' output tokens';
     color: var(--text-2);
   }
-  .attempts tbody td:last-child {
+  /* "not reported" says what was not reported */
+  .attempts .tokens.unreported::before {
+    content: 'tokens ';
+    color: var(--text-2);
+  }
+  .attempts .tokens.unreported::after {
+    content: none;
+  }
+  .attempts .cost.unreported::before {
+    content: 'cost ';
+    color: var(--text-2);
+  }
+  .attempts .grid tbody td.cost {
     margin-left: auto;
   }
 }
