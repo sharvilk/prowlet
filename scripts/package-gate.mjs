@@ -163,9 +163,16 @@ const LOCAL_SHAPES = [
     name: 'computer name',
     re: /(?<![A-Za-z0-9/])[A-Z][a-z]+s-(?:MacBook|iMac|Mac-mini|Mac-Studio)/,
   },
+  // The token prefixes are those of the rules in src/core/redact.ts, copied because this script also runs where
+  // nothing is built (leak-scan.mjs imports it with no install). Its generic `sk-`, JWT, bearer and URL-password rules
+  // are left out: their shapes also fit ordinary code and examples.
+  {
+    name: 'private key',
+    re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY/,
+  },
   {
     name: 'token',
-    re: /gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|sk-ant-[\w-]{16,}|npm_[A-Za-z0-9]{36}|AIza[\w-]{35}|AKIA[A-Z0-9]{16}|glpat-[\w-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|xox[abprs]-[\w-]{10,}|hooks\.slack\.com\/services\/T[A-Za-z0-9]{4,}/,
+    re: /gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|sk-ant-[\w-]{16,}|npm_[A-Za-z0-9]{36}|AIza[\w-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}|sk-(?:proj|svcacct|admin)-[\w-]{32,}|xapp-[\w-]{10,}|glpat-[\w-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|xox[abprs]-[\w-]{10,}|hooks\.slack\.com\/services\/T[A-Za-z0-9]{4,}/,
   },
 ]
 /** Never in the published manifest: what npm would run on install, or install beside the package. */

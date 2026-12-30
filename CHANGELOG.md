@@ -17,6 +17,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A release runs lint, the tests and the build without the private scan's secret in their environment.
 - CI and releases install dependencies with their install scripts off.
 - A release counts a CI check on its commit only when GitHub Actions posted it.
+- A release is also stopped by a private key header, or a token of more kinds, in any file of the package.
 
 ### Changed
 
