@@ -196,6 +196,10 @@ there when the repository gave its app that right.
 
 **Before.** 0.1.0-beta.30 reviewed a bot's pull request and never approved it.
 
+**Old ones wait.** A pull request that only a rule had left out goes to the backlog when the rule goes, unless something
+has happened on it since. **Not released yet.** The first start of 0.1.0-beta.30 queued them all: on one person's Mac 29
+reviews of old dependency updates at once.
+
 **Setting:** `authors` in `[skip]` leaves one out.
 
 ### Size does not stop a review

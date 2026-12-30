@@ -29,6 +29,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
+  first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
+  "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
+  they are.
+- Activity shows that first part of a row and keeps the rest behind "More".
+- `prowlet status`, `prowlet inbox` and the terminal UI count the reviews that failed in the last 24 hours, the same
+  number as the window's Failed list, and say nothing when there is none. `--json` has it as `health.failedLastDay`;
+  `health.queue.failed` is unchanged.
+- One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
+  the newest.
 - A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
 - A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
   `[rereview] quiet_minutes`.
@@ -43,19 +53,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   merging. A standing request is taken back for such a problem when a later review says it can follow.
 - When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and
   tells you it is your call. The finding is posted and holds the approval as before.
-- The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
-  first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
-  "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
-  they are.
-- Activity shows that first part of a row and keeps the rest behind "More".
-- `prowlet status`, `prowlet inbox` and the terminal UI count the reviews that failed in the last 24 hours, the same
-  number as the window's Failed list, and say nothing when there is none. `--json` has it as `health.failedLastDay`;
-  `health.queue.failed` is unchanged.
-- One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
-  the newest.
 
 ### Fixed
 
+- When a rule that left pull requests out goes (an author or label taken off `[skip]`, team requests turned on, or a
+  rule a new version drops), those nothing has happened on since go to the backlog. Before, every one was queued, so the
+  first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
 - A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
 - Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
   that new commits arrived while the pull request was being read.

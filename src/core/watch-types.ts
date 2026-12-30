@@ -68,6 +68,18 @@ export const UNDECIDED_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
   'forbidden',
 ])
 
+/**
+ * Refusals by a rule: a setting of the owner's, or one PRowlet had. They can end without anything happening on the pull
+ * request, and then for many at once.
+ */
+export const RULE_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
+  'repo_not_allowed',
+  'bot_author',
+  'author_skipped',
+  'skip_label',
+  'teams_off',
+])
+
 /** The only gate refusals a re-review job gets past, at claim and when the watcher records a skip: GitHub drops the owner from the requested reviewers once they have reviewed. */
 export const REREVIEW_PASSES: ReadonlySet<SkipReason> = new Set<SkipReason>([
   'not_requested',
