@@ -49,9 +49,14 @@ describe('the zone times are shown in', () => {
     assert.match(render.absoluteTime(ISO), /9:00.AM$/)
   })
 
-  it('names the zone once, in the status bar', () => {
-    render.setShownZone('UTC')
-    assert.ok(texts(render.statusBarView(health)).includes('Times in UTC'))
+  it('names the zone once, in the status bar, only when it is not the zone of this computer', () => {
+    const own = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const other = own === 'Asia/Kolkata' ? 'America/Los_Angeles' : 'Asia/Kolkata'
+    render.setShownZone(other)
+    const said = texts(render.statusBarView(health))
+    assert.equal(said.filter((words) => words === `Times in ${other}`).length, 1)
+    render.setShownZone(own)
+    assert.doesNotMatch(texts(render.statusBarView(health)).join('|'), /Times in/)
   })
 
   it('keeps the zone it has when told one the browser does not know', () => {

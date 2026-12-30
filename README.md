@@ -9,7 +9,7 @@ Why it behaves the way it does, with the numbers behind each choice: `HOW-IT-DEC
 
 **This is a beta. The full feature set is macOS only, and there is no support during the beta.** Linux gets a smaller, untested feature set and Windows is not supported (see [Supported systems](#supported-systems)).
 
-![The PRowlet window's Home: figures across the top, a table of pull requests that need you, are being reviewed, wait in line or ended today, and beside it the owl, today's arrivals by hour and how reviews ended](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/home.jpg)
+![The PRowlet window's Home: figures across the top, a table of pull requests that need you, are being reviewed, wait in line or finished today, and beside it the owl, the requests and reviews of each hour and how today's reviews ended](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/home.jpg)
 
 The window on an ordinary day, with invented repositories: what waits for you, what is being reviewed and what ended.
 
@@ -1976,11 +1976,14 @@ Edge as an app window (no tabs, no address bar) when one is installed, else in y
 dark page, with Inter and JetBrains Mono bundled into the package (nothing is loaded from another host), and shows what
 the terminal's `prowlet inbox`, `prowlet tui` and `prowlet usage` show. A sidebar on the left holds the PRowlet owl, the
 screens (Home, Activity, Usage, Memory, Settings), the pull requests you have open (up to 8, each closable) and the
-counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call, People), what is **not reviewed**
-(Backlog, Bots), what **finished** in the last 24 hours (Commented, Approved, Changes asked, No findings, Failed) and the
-repositories, every count read from the same inbox as Home. Across the top are a search button that opens the command
+counts: what is **waiting** (Needs you, Drafts ready, Blockers, Your call, Backlog), what **finished** in the last 24
+hours (Commented, Approved, Changes asked, No findings, Failed) and the repositories, every count read from the same
+inbox as Home. Needs you, Backlog, Commented and Approved always stand; the other rows, and a repository, are there only
+while they hold something. Every one of these screens has the same shape, four figures over a card and a column beside
+it, so nothing jumps between them. Across the top are a search button that opens the command
 palette (⌘K, or Ctrl+K off macOS), Refresh, and Pause or Resume. A status bar along the bottom says whether PRowlet is
-running, paused, stopped, held by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl
+running, paused, stopped, held by the usage limit or failing in a row, how many are reviewing and in line, and today's
+cost at API prices ("at least" when a figure is missing). The owl
 blinks when idle, looks about while a review runs, pulses when something needs you, closes its eyes when paused and is
 still for a problem; with "reduce motion" set in the system nothing moves, and the state is always in words too. The
 sidebar, the top and the status bar stay in place: the sidebar and the main area scroll on their own. In a window
@@ -1991,28 +1994,28 @@ heading).
 
 - **The lists**: **Needs you** (everything waiting, in Drafts ready and Your call, by group, with filters), a group's page
   such as **Blockers** with a preview of the selected pull request's findings, and **Commented**, **Approved**,
-  **No findings** and **Failed** for the last 24 hours. The sidebar and Home's "View all" open them. On a group's page
-  `j`/`k` (or the arrows) move and Enter opens the pull request. **Commented** and **Approved** have a **Now** column that
-  says what happened to the pull request since PRowlet spoke: "new commits since", "follow-up queued", "follow-up
-  reviewed", "approved after the fix", "merged", "closed", "approval withdrawn" or "no change". It is made from what the
-  background pass stored the last time it read the pull request (hover a cell for when), so the window never asks GitHub;
-  a read made before PRowlet spoke is ignored, and "no change" needs a read that found the pull request open. A
-  follow-up or a withdrawn approval is known from PRowlet's own records, so those words show without a read; when
-  nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
-  on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
-  the oldest read behind it is), Merged, Withdrawn and Kept from approval.
+  **No findings** and **Failed** for the last 24 hours (the last two, and **Changes asked**, only when they hold
+  something). The sidebar and Home's "See all" open them. On a group's page `j`/`k` (or the arrows) move and Enter opens
+  the pull request. **Commented**, **Approved** and **Changes asked** have a **Now** column that says what happened to the
+  pull request since PRowlet spoke: "new commits", "in line again", "reviewed again", "approved since", "merged",
+  "closed", "taken back" or "still open". It is made from what the background pass stored the last time it read the pull
+  request (hover a cell for when), so the window never asks GitHub; a read made before PRowlet spoke is ignored, and
+  "still open" needs a read that found the pull request open. A follow-up or a withdrawn approval is known from PRowlet's
+  own records, so those words show without a read; when nothing usable says anything the cell has a dash, which is most
+  Commented rows unless `[rereview] on_new_commits` is on. The figures over a list count the same: over **Approved**, how
+  many are still open, merged, taken back and not approved, and beside the list **Why not approved** gives each reason
+  and the pull requests behind it, each pull request once, without those approved since.
 
   ![The Needs you list: pull requests grouped under Blockers, Majors and Sensitive or workflow files, each with its worst finding or the reason, how long it has waited and a button to read it](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/needs-you.jpg)
 
-- **People** and **Bots**: People is what needs you, grouped by who wrote it, the author with the most waiting first.
-  Bots holds only what versions up to 0.1.0-beta.29 left alone because a bot opened it: PRowlet reviews bots' pull
-  requests now ([how](#pull-requests-a-bot-opened)), so it empties as they are read again. People lists at
-  most 500 pull requests, the longest waiting first; the counts are of all of them.
-- **Home**: figures across the top (what needs you, the queue, reviews in the last hour, the usual wait, today's reviews
-  and their cost), then **Today**: one table of what needs you, what is being reviewed, what waits in line and what ended,
+- **Backlog**: what was already open when PRowlet first started, which it reviews when you ask; a chip for each
+  repository narrows it.
+- **Home**: figures across the top (what needs you, what is in line, reviews in the last hour, the usual wait, today's
+  reviews and their cost), then **Today**: one table of what needs you, what is being reviewed, what waits in line and what
+  ended,
   each with its findings or the reason, how long it waited, how long the review took and what it cost. A row's menu has
   **Open in GitHub**, **Review again** and **Dismiss**. Beside it, the owl with the review that runs and what comes next,
-  how many pull requests arrived and were reviewed each hour, and how today's reviews ended. When PRowlet is paused,
+  how many pull requests asked and were reviewed each hour, and how today's reviews ended. When PRowlet is paused,
   stopped or held back, a line above the table says why and what to do.
 - **A pull request**: its title, its state, who wrote it, the head commit and how long ago, the buttons (**Open in
   GitHub**, **Copy link**, **Review again**, **Dismiss** while it waits for you, and **Post as a Comment review** while a
@@ -2250,7 +2253,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   The window's Ask tab uses these three.
   The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); a question up to 16 KiB; every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
-  and Approved gains `tiles`.
+  and Approved gains `held` (why pull requests were not approved).
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show

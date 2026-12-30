@@ -463,8 +463,8 @@ export function totalWords(ms) {
 }
 
 const GATE_WORDS = {
-  PASS: 'Nothing above a nit stood after the verifier.',
-  REVISE: 'A finding above a nit stood after the verifier.',
+  PASS: 'After the last check, nothing was more than a nit.',
+  REVISE: 'After the last check, at least one finding was more than a nit.',
   STOP: 'The review stopped before it could judge the change.',
 }
 const SHORT_GATE = {
@@ -476,15 +476,15 @@ const REASON_WORDS = {
   diff_truncated: 'the diff was cut',
   file_list_mismatch: "git's file list and the diff disagreed",
   nothing_to_read: 'nothing in the change could be read',
-  severity_split: 'two lenses put one issue on both sides of the nit line',
+  severity_split: 'two checks did not agree how serious one finding is',
   forbidden_tool_attempt: 'the reviewer tried a tool it may not use',
-  surviving_finding: 'a finding stood after the verifier',
+  surviving_finding: 'a finding was left after the last check',
 }
 const DECISION_WORDS = {
   comment: 'Posted a Comment review.',
   approval: 'Approved the pull request.',
   changes_requested: 'Requested changes on the pull request.',
-  draft: 'Left a private draft for you.',
+  draft: 'Left you a private draft.',
   nothing: 'Wrote nothing on GitHub.',
 }
 /** What a review did on GitHub. A request for changes sent just before PRowlet stopped is known only once it is read back. */
@@ -840,7 +840,7 @@ export function summaryLine(detail, story = null) {
   const files = detail.filesInFull.length + detail.filesDiffOnly.length
   const posted = decisionWords(detail)?.replace(/\.$/, '')
   return [
-    countsLine(detail.counts) || 'No finding stood',
+    countsLine(detail.counts) || 'No findings',
     files === 0 ? null : plural(files, 'file read', 'files read'),
     shortGate(detail, story) ?? null,
     posted ?? null,
@@ -923,8 +923,8 @@ function reviewBlock(doc, detail, now, shown, asking) {
       ? noFindingBlock(
           detail.postedKind === 'approval' && !doc.story?.takenBack,
           setAside.length > 0
-            ? 'A finding was set aside by one of your notes, so none stands.'
-            : 'The passes at the side say what was read.',
+            ? 'One of your notes set a finding aside, so none is left.'
+            : 'What was read is at the side.',
         )
       : standingGroups(kept, holds, card),
     dismissed.length === 0
@@ -956,11 +956,11 @@ function reviewBlock(doc, detail, now, shown, asking) {
       : fold(
           'refuted',
           'refuted-list',
-          `${plural(refuted.length, 'finding', 'findings')} the verifier refuted`,
+          `${plural(refuted.length, 'finding', 'findings')} that did not hold up`,
           fileGroups(refuted, card),
         ),
     detail.findingsCut
-      ? h('p', { class: 'quiet' }, 'More findings are kept than are shown here.')
+      ? h('p', { class: 'quiet' }, 'There are more findings than are shown here.')
       : null,
   )
 }

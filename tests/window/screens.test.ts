@@ -117,9 +117,9 @@ describe('Activity', () => {
   it("draws today's hours from the inbox the page already has, and nothing without one", () => {
     const inbox = { home: { chart: [{ label: '13:00', arrived: 2, reviewed: 1 }] } }
     const drawn = said(screens.activityView(activityDoc(), NOW, undefined, inbox))
-    assert.match(drawn, /Today, 1.PM/)
-    assert.match(drawn, /2 arrived/)
-    assert.doesNotMatch(said(screens.activityView(activityDoc(), NOW)), /arrived/)
+    assert.match(drawn, /Since 1.PM/)
+    assert.match(drawn, /2 asked/)
+    assert.doesNotMatch(said(screens.activityView(activityDoc(), NOW)), /Since 1|2 asked/)
   })
 
   it('shows every row with its sentence and ref, and the counts of each chip', () => {
@@ -208,6 +208,23 @@ describe('Activity', () => {
     assert.equal(time.attrs['datetime'], '2026-12-07T20:00:00.000Z')
   })
 
+  it('has four figures: the newest entry, the reviews finished, and what was held or failed', () => {
+    const cells = (activity: unknown[]) =>
+      byClass(screens.activityView(activityDoc({ activity }), NOW), 'strip-cell').map(textOf)
+    assert.deepEqual(cells(history), [
+      'Newest entry1 mago',
+      'Reviews finished1in the newest 8 entries',
+      'Held up1waited for something',
+      'Failed1did not work',
+    ])
+    assert.deepEqual(cells([]), [
+      'Newest entry–nothing yet',
+      'Reviews finished0in the newest 0 entries',
+      'Held up0waited for something',
+      'Failed0did not work',
+    ])
+  })
+
   it('says what an empty, a filtered-out and a cut list are', () => {
     assert.ok(
       said(screens.activityView(activityDoc({ activity: [] }), NOW)).includes(
@@ -227,10 +244,10 @@ describe('Activity', () => {
     assert.ok(said(filtered).includes('Nothing here matches these filters.'))
     assert.ok(
       said(screens.activityView(activityDoc({ truncated: true }), NOW)).includes(
-        'Older entries are not shown.',
+        'These are the newest 8 entries.',
       ),
     )
-    assert.ok(!said(screens.activityView(activityDoc(), NOW)).includes('Older entries'))
+    assert.ok(!said(screens.activityView(activityDoc(), NOW)).includes('These are the newest'))
   })
 })
 
@@ -377,7 +394,7 @@ describe('Activity: checks and dropped reviews', () => {
     assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [5, 6, 7])
     assert.equal(screens.hiddenChecks(mixed, ui), 4)
     const text = said(screens.activityView(doc(), NOW, ui))
-    assert.match(text, /4 routine checks that found nothing new are hidden\. Show them/)
+    assert.match(text, /4 checks that found nothing new are hidden\. Show them/)
     const toggle = flat(screens.activityView(doc(), NOW, ui)).find(
       (n) => n.attrs['data-key'] === 'checks-toggle',
     )
@@ -390,7 +407,7 @@ describe('Activity: checks and dropped reviews', () => {
     assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [1, 2, 3, 4, 5, 6, 7])
     assert.equal(screens.hiddenChecks(mixed, ui), 0)
     const text = said(screens.activityView(doc(), NOW, ui))
-    assert.match(text, /Showing the 4 routine checks that found nothing new\. Hide them/)
+    assert.match(text, /4 checks that found nothing new are shown\. Hide them/)
     assert.match(text, /found: 1 skipped · 3 times, 11:57.AM to 11:59.AM/)
     assert.equal(screens.chooseActivityChip(ui, 'checks:hide', doc()).checks, false)
     assert.equal(screens.chooseActivityChip(ui, 'checks:later', doc()), ui)
@@ -475,23 +492,26 @@ describe('Usage', () => {
   it("says what the figures are, in the page's words", () => {
     assert.ok(
       said(screens.usageView(usageDoc(), NOW)).includes(
-        'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',
+        'What reviews used of your Claude plan, at API prices. It is not a bill.',
       ),
     )
   })
 
   it('has a strip of today, 7 days and 30 days with reviews, attempts, output tokens and cost', () => {
-    const cells = byClass(screens.usageView(usageDoc(), NOW), 'kpi').map(textOf)
-    assert.equal(cells.length, 3)
-    assert.match(
-      cells[0] ?? '',
-      /Today\$1\.502 reviews run · 3 attempts recorded · 1,200 output tokens/,
-    )
-    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews run · 10 attempts recorded/)
-    assert.match(
-      cells[2] ?? '',
-      /Last 30 days\$99\.509 reviews run · 40 attempts recorded · .*some figures missing/,
-    )
+    const strip = byClass(screens.usageView(usageDoc(), NOW), 'strip-cell')
+    const cells = strip.map(textOf)
+    const titles = strip.map((c) => String(c.attrs['title']))
+    // the three periods, then one review on average
+    assert.equal(cells.length, 4)
+    assert.match(cells[0] ?? '', /Today\$1\.502 reviews · 1\.2K tokens/)
+    assert.match(titles[0] ?? '', /3 tries in all\./)
+    assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews · /)
+    assert.match(titles[1] ?? '', /10 tries in all\./)
+    // a partial figure carries a plus, and its cell says why
+    assert.match(cells[2] ?? '', /Last 30 days\$99\.50\+9 reviews · 1\.2K\+ tokens/)
+    assert.match(titles[2] ?? '', /40 tries in all\. At least this much: Claude did not report/)
+    assert.match(cells[3] ?? '', /One review\$11\.06\+on average · /)
+    assert.match(titles[3] ?? '', /At least this much/)
   })
 
   it('with a review in progress, Today says what it counts and shows "none yet" once, and the cap counts the review that started', () => {
@@ -511,8 +531,8 @@ describe('Usage', () => {
         home: { kpis: { today: { reviews: 1, costUsd: null, partial: false, dailyCap: 40 } } },
       }),
     )
-    const today = textOf(byClass(view, 'kpi')[0] as Node)
-    assert.match(today, /0 reviews run · 0 attempts recorded/)
+    const today = textOf(byClass(view, 'strip-cell')[0] as Node)
+    assert.match(today, /Todaynone yet0 reviews/)
     assert.equal(today.split('none yet').length - 1, 1)
     assert.equal(said(view).includes('attempts started'), false)
     assert.ok(said(view).includes('1 of 40'))
@@ -537,8 +557,8 @@ describe('Usage', () => {
       NOW,
     )
     const words = said(view)
-    assert.equal(words.split(', attempt 2').length - 1, 1)
-    assert.equal(words.includes(', attempt 1'), false)
+    assert.equal(words.split(', try 2').length - 1, 1)
+    assert.equal(words.includes(', try 1'), false)
     const heads = flat(view)
       .filter((n) => n.tag === 'th')
       .map(textOf)
@@ -554,7 +574,7 @@ describe('Usage', () => {
         last30Days: totals(),
       },
     })
-    const first = byClass(screens.usageView(doc, NOW), 'kpi').map(textOf)[0] ?? ''
+    const first = byClass(screens.usageView(doc, NOW), 'strip-cell').map(textOf)[0] ?? ''
     assert.match(first, /not reported/)
     assert.doesNotMatch(first, /\$0\.00/)
   })
@@ -568,9 +588,9 @@ describe('Usage', () => {
     )
     assert.deepEqual(heights, ['4', '17', '0', '8'])
     const spoken = days.map((d) => textOf(d))
-    assert.equal(spoken[1], 'Mon, Nov 9: $2.00 at API prices, 1 review, 2 attempts')
+    assert.equal(spoken[1], 'Mon, Nov 9: $2.00 at API prices, 1 review, 2 tries')
     assert.equal(spoken[2], 'Tue, Nov 10: no review ran')
-    assert.equal(spoken[3], 'Mon, Dec 7, today so far: $1.00 at API prices, 1 review, 2 attempts')
+    assert.equal(spoken[3], 'Mon, Dec 7, today so far: $1.00 at API prices, 1 review, 2 tries')
     assert.ok(
       days.every((d) => typeof d.attrs['title'] === 'string' && d.attrs['title'] === textOf(d)),
     )
@@ -585,16 +605,18 @@ describe('Usage', () => {
     assert.equal(partial.length, 1)
     assert.equal(
       screens.dayWords(day(29, { day: '2026-12-07', partial: true }), '2026-12-07'),
-      'Mon, Dec 7, today so far: $1.00 at API prices, 1 review, 2 attempts',
+      'Mon, Dec 7, today so far: $1.00 at API prices, 1 review, 2 tries',
     )
     assert.equal(
       screens.dayWords(day(0, { costUsd: null }), '2026-12-07').includes('cost not reported'),
       true,
     )
-    assert.ok(
-      screens.dayWords(day(0, { partial: true }), '2026-12-07').endsWith(', some figures missing'),
-    )
-    assert.ok(said(nodes).includes('Paler bars are days with a missing figure'))
+    assert.ok(screens.dayWords(day(0, { partial: true }), '2026-12-07').includes(': at least $'))
+    // only today is partial here, and its bar has a colour of its own: no bar is paler, so nothing explains one
+    const paler = 'A paler bar is a day whose whole cost is not known.'
+    assert.ok(!said(nodes).includes(paler))
+    const before = usageDoc({ daily: [day(0, { partial: true }), day(29, { day: '2026-12-07' })] })
+    assert.ok(said(screens.usageView(before, NOW)).includes(paler))
   })
 
   it('keeps a bar inside the chart and draws nothing for no share', () => {
@@ -713,10 +735,10 @@ describe('Usage', () => {
   it('lists the attempts, and says older ones are not shown only when cut', () => {
     const text = said(screens.usageView(usageDoc(), NOW))
     assert.ok(text.includes('Completed'))
-    assert.ok(!text.includes('Older entries'))
+    assert.ok(!text.includes('These are the newest'))
     assert.ok(
       said(screens.usageView(usageDoc({ truncated: true }), NOW)).includes(
-        'Older entries are not shown. The totals above count all of them.',
+        'These are the newest 1. The figures above count all of them.',
       ),
     )
   })
@@ -987,7 +1009,7 @@ describe('the palette results', () => {
   it('shows pull requests, then the views, with nothing typed', () => {
     const r = screens.paletteResults(ctx(), '')
     assert.deepEqual(titles(r), ['Pull requests', 'Go to'])
-    assert.equal(labels(r, 'Go to').length, 17)
+    assert.equal(labels(r, 'Go to').length, 15)
     assert.ok(labels(r, 'Go to').includes('view:#/memory'))
     assert.ok(labels(r, 'Go to').includes('view:#/backlog'))
     assert.deepEqual(labels(r, 'Pull requests').slice(0, 2), [

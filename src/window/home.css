@@ -752,57 +752,6 @@ main > .home {
 }
 
 /* Rules written for Home that the list, Usage and palette screens read too. */
-.kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--panel);
-  overflow: hidden;
-}
-.kpi {
-  padding: var(--space-14) var(--space-16);
-  border-right: 1px solid var(--line);
-}
-.kpi:last-child {
-  border-right: 0;
-}
-.kpi p {
-  margin: 0;
-}
-.kpi-l {
-  color: var(--text-3);
-  font-size: 12px;
-}
-.kpi-row {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px var(--space-10);
-  margin-top: var(--space-4);
-}
-.kpi-v {
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.kpi-v.amber {
-  color: var(--amber);
-}
-.kpi-n {
-  font-size: 12px;
-  color: var(--text-2);
-}
-.kpi-s {
-  margin-top: var(--space-4);
-  font-size: 12px;
-  color: var(--text-3);
-}
 
 .ltab-n {
   color: var(--text-3);
@@ -960,10 +909,6 @@ a.repo:focus-visible {
 }
 
 @media (max-width: 899px) {
-  .kpi {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
   .grp-meta {
     display: none;
   }

@@ -406,7 +406,7 @@ export const REQUEST_NOT_MADE_PREFIX = 'Not requested because: '
 
 /** What a reason summary starts with; `clipSummary` cuts by clause only after it. */
 export const REASON_PREFIX = 'Not approved because: '
-const MORE_CLAUSES = 'and more'
+export const MORE_CLAUSES = 'and more'
 
 /**
  * A summary cut to `MAX_SUMMARY_CHARS`. A "Not approved because: a; b; c." summary loses whole trailing

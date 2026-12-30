@@ -1370,9 +1370,6 @@ export function pullTag(repo, num, extra = '') {
     : h('span', attrs, repoName(repo), h('span', { class: 'rnum' }, `#${num}`))
 }
 
-/** What a list says when its cap cut older entries off. */
-export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
-
 /** One quiet line for the items that left Needs you because a newer commit or review replaced them; null when none did. */
 export function replacedLine(count) {
   if (!Number.isInteger(count) || count < 1) return null
@@ -1389,8 +1386,8 @@ export const HOME_LISTS = [
   'today',
   'needs',
   'changes',
-  'requested',
   'approved',
+  'requested',
   'none',
   'failed',
   'own',
@@ -1676,67 +1673,76 @@ export const LIST_HREF = {
   none: '#/posted/no-findings',
   failed: '#/posted/failed',
   backlog: '#/backlog',
-  people: '#/people',
-  bots: '#/bots',
 }
 
-/** The addresses People and Bots had before they had screens; each still opens its screen. */
-const OLD_HREF = { '#/next/people': LIST_HREF.people, '#/next/bots': LIST_HREF.bots }
+/** Addresses of lists the window no longer has: each opens Needs you. */
+const OLD_LISTS = new Set(['#/people', '#/bots', '#/next/people', '#/next/bots'])
 
 /**
- * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the waiting items by author beside the
- * bots' pull requests (which are never reviewed, so none waits), and the repositories, each with what waits there now and what finished there in the last day. Each list
- * opens its own screen; a repository opens what waits on you in it.
+ * The sidebar's lists: what waits, what PRowlet posted in the last day, and the repositories, each with what waits there
+ * now and what finished there in the last day. Needs you, Backlog, Commented and Approved always stand in the same
+ * places. The parts of Needs you and the rarer results have a row only while they hold something or are on show, so
+ * no row leads to an empty screen. Each list opens its own screen; a repository opens what waits on you in it.
  * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
  * inbox returns, so a waiting count whose list was cut shows a plus.
  */
 export function sidebarView(inbox, hash = '') {
   const c = sideCounts(inbox)
-  const current = Object.hasOwn(OLD_HREF, hash) ? OLD_HREF[hash] : hash
+  const current = OLD_LISTS.has(hash) ? LIST_HREF.needs : hash
   const row = (key, href, words, count, level, options = {}) =>
     sideRow(key, href, words, count, level, { ...options, hash: current })
+  const rowWhileFull = (n, key, href, ...rest) =>
+    n > 0 || current === href ? row(key, href, ...rest) : null
   const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
-    h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
+    h('ul', { class: 'side-list', 'aria-labelledby': id }, ...compact(rows)),
   ]
-  const shown = c.repos.slice(0, MAX_SIDE_REPOS)
+  const busy = c.repos.filter(
+    (r) => r.waiting > 0 || r.finished > 0 || current === `#/needs-you/repo/${r.repo}`,
+  )
+  const shown = busy.slice(0, MAX_SIDE_REPOS)
   const sideName = ownerless(shown.map((r) => r.repo))
-  const more = c.repos.length - shown.length + c.reposMore
+  const more = busy.length - shown.length + c.reposMore
   return [
     ...group(
       'side-wait-h',
-      'Waiting on you',
+      'Waiting',
       row('side-needs', LIST_HREF.needs, 'Needs you', `${c.needsYou}${waitCut}`, 0, {
         marker: 'amber',
         glyph: 'needs',
       }),
-      row('side-drafts', LIST_HREF.drafts, 'Drafts ready', `${c.drafts}${waitCut}`, 1, {
-        marker: 'green',
-      }),
-      row('side-blockers', LIST_HREF.blockers, 'Blockers', `${c.blockers}${waitCut}`, 2, {
-        marker: 'coral',
-      }),
-      row('side-call', LIST_HREF.call, 'Your call', `${c.yourCall}${waitCut}`, 1, {
-        marker: 'amber',
-      }),
-      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
-        marker: 'blue',
-        glyph: 'people',
-        title: 'The pull requests that need you, grouped by who wrote them.',
-      }),
-    ),
-    ...group(
-      'side-held-h',
-      'Not reviewed',
+      rowWhileFull(
+        c.drafts,
+        'side-drafts',
+        LIST_HREF.drafts,
+        'Drafts ready',
+        `${c.drafts}${waitCut}`,
+        1,
+        { marker: 'green' },
+      ),
+      rowWhileFull(
+        c.blockers,
+        'side-blockers',
+        LIST_HREF.blockers,
+        'Blockers',
+        `${c.blockers}${waitCut}`,
+        2,
+        { marker: 'coral' },
+      ),
+      rowWhileFull(
+        c.yourCall,
+        'side-call',
+        LIST_HREF.call,
+        'Your call',
+        `${c.yourCall}${waitCut}`,
+        1,
+        { marker: 'amber' },
+      ),
       row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, {
         marker: 'clay',
         glyph: 'backlog',
-      }),
-      row('side-bots', LIST_HREF.bots, 'Bots', null, 0, {
-        marker: 'grey',
-        glyph: 'bots',
-        title: 'Pull requests from bots that asked for your review. PRowlet does not review them.',
+        title: 'Already open when PRowlet first started. It reviews one when you ask.',
       }),
     ),
     ...group(
@@ -1750,19 +1756,25 @@ export function sidebarView(inbox, hash = '') {
         marker: 'green',
         glyph: 'approved',
       }),
-      ...(c.requested > 0
-        ? [
-            row('side-requested', LIST_HREF.requested, 'Changes asked', String(c.requested), 0, {
-              marker: 'purple',
-              glyph: 'changes',
-            }),
-          ]
-        : []),
-      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, {
-        marker: 'grey',
-        glyph: 'none',
-      }),
-      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, {
+      rowWhileFull(
+        c.requested,
+        'side-requested',
+        LIST_HREF.requested,
+        'Changes asked',
+        String(c.requested),
+        0,
+        { marker: 'purple', glyph: 'changes' },
+      ),
+      rowWhileFull(
+        c.noFindings,
+        'side-none',
+        LIST_HREF.none,
+        'No findings',
+        String(c.noFindings),
+        0,
+        { marker: 'grey', glyph: 'none' },
+      ),
+      rowWhileFull(c.failed, 'side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, {
         marker: 'coral',
         glyph: 'failed',
       }),
@@ -1781,7 +1793,7 @@ export function sidebarView(inbox, hash = '') {
         : null,
     ),
     shown.length === 0
-      ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
+      ? h('p', { class: 'side-none' }, 'Nothing in the last 24 hours.')
       : h(
           'ul',
           { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
@@ -1874,6 +1886,9 @@ function reviewingWords(health, fresh, since) {
   return `${count} reviewing${n > 0 ? since : ''}`
 }
 
+/** The zone of the machine this page is open on. */
+const ownZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone
+
 /**
  * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
  * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
@@ -1905,14 +1920,15 @@ export function statusBarView(health, fresh = null) {
           ? 'No GitHub check yet'
           : null
         : `GitHub checked ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
-  const updated =
+  // how old the page is, only while that is news: it is read again every few seconds
+  const behind =
     fresh === null
       ? null
       : fresh.stale
-        ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
+        ? `Not up to date: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
         : fresh.readFailed === true
-          ? 'Could not read the page: retrying'
-          : `Updated ${ageWords(fresh.now - fresh.readAt)}`
+          ? 'Could not read this page, trying again'
+          : null
   return [
     h(
       'span',
@@ -1921,13 +1937,7 @@ export function statusBarView(health, fresh = null) {
       h('span', {}, state.word),
     ),
     seg(reviewingWords(health, fresh, since), 'sb-seg q'),
-    seg(`${q.queued} queued`, 'sb-seg q'),
-    seg(`${q.backlog} backlog`, 'sb-seg q'),
-    seg(
-      `${q.failed} failed ${q.failed === 1 ? 'job' : 'jobs'}`,
-      q.failed > 0 ? 'sb-seg q sb-bad' : 'sb-seg q',
-      'Jobs that failed and are not being retried. The Failed list counts reviews that ended in failure in the last 24 hours, so the two can differ.',
-    ),
+    seg(`${q.queued} in line`, 'sb-seg q'),
     health.interrupted
       ? seg(
           severalCut(health)
@@ -1952,29 +1962,31 @@ export function statusBarView(health, fresh = null) {
           'sb-seg sb-checked',
           'When PRowlet last checked GitHub. A narrow window drops this first after the zone.',
         ),
-    updated === null
+    behind === null
       ? null
       : seg(
-          updated,
-          fresh.stale || fresh.readFailed === true ? 'sb-seg sb-warn sb-fresh' : 'sb-seg sb-fresh',
-          'When this window last heard from the service, and whether its pages could be read. It asks every 2 seconds.',
+          behind,
+          'sb-seg sb-warn sb-fresh',
+          'This window asks PRowlet for news every 2 seconds. It has not had an answer it could show.',
         ),
     health.reserve === null
       ? null
       : seg(`GitHub requests left: ${number(health.reserve.remaining)}`, 'sb-seg q'),
-    shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
-    seg(
-      health.usageLimit === null
-        ? 'Usage limit clear'
-        : `Usage limit: until ${limitEndWords(health)}`,
-      health.usageLimit === null ? 'sb-seg sb-clear' : 'sb-seg',
-    ),
+    shownZone === undefined || shownZone === ownZone()
+      ? null
+      : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
+    health.usageLimit === null
+      ? null
+      : seg(`Claude usage limit until ${limitEndWords(health)}`, 'sb-seg'),
     cost === null
       ? null
       : h(
           'span',
-          { class: 'sb-cost mono' },
-          `${dollars(cost)} today${health.today.partial ? ' (partial)' : ''}`,
+          {
+            class: 'sb-cost mono',
+            title: 'What today would cost at API prices. It is not a bill.',
+          },
+          `${health.today.partial ? 'at least ' : ''}${dollars(cost)} today`,
         ),
   ].filter((n) => n !== null)
 }
@@ -2273,8 +2285,8 @@ export const GROUP_TITLES = {
  * and the key of its true count in the document's `outcomes`.
  */
 export const FINISHED_ROUTES = {
-  approved: { api: 'approved', title: 'Approved', outcome: 'approved' },
   comments: { api: 'changes', title: 'Commented', outcome: 'commented' },
+  approved: { api: 'approved', title: 'Approved', outcome: 'approved' },
   requested: { api: 'requested', title: 'Changes asked', outcome: 'requested' },
   'no-findings': { api: 'no-findings', title: 'No findings', outcome: 'noFindings' },
   failed: { api: 'failed', title: 'Failed', outcome: 'failed' },
@@ -2337,11 +2349,7 @@ export function parseRoute(hash) {
       number: Number(num),
     }
   }
-  const address = Object.hasOwn(OLD_HREF, hash) ? OLD_HREF[hash] : hash
-  if (address === LIST_HREF.people)
-    return { name: 'people', title: 'People', api: '/api/lists/people' }
-  if (address === LIST_HREF.bots) return { name: 'bots', title: 'Bots', api: '/api/lists/bots' }
-  const list = listRoute(hash)
+  const list = listRoute(OLD_LISTS.has(hash) ? LIST_HREF.needs : hash)
   if (list !== null) return list
   if (hash === BACKLOG_HASH) return { name: 'backlog', title: 'Backlog', api: '/api/lists/backlog' }
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }

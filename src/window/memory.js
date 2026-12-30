@@ -13,37 +13,33 @@ import {
   charCount,
   countWords,
   NOTE_MAX,
+  number,
   ownerless,
 } from './render.js'
-import { card, columns, pageHead, valueBar } from './parts.js'
+import { card, columns, pageHead, strip, valueBar } from './parts.js'
 
 export const MEMORY_HREF = '#/memory'
 /** The address of one repository's notes. */
 export const memoryHref = (repo) => `#/memory/${repo}`
 
 const WHAT_A_NOTE_DOES =
-  'A note is told to every review of its repository. It may set a finding aside, but never one about security.'
+  'Every review of the repository is told its notes. A note can set a finding aside, but never one about security.'
 const WHAT_A_NOTE_CANNOT =
-  'That includes findings on security-sensitive files, and in any file where the same review found a security problem.'
+  'That holds for a security finding, for a sensitive file, and for any file where the same review found a security problem.'
 /** What the page says about changing notes: here on a repository's page, or in a terminal. */
 const howTo = (onRepoPage) => [
   onRepoPage
     ? 'Add one here, or in a terminal: '
-    : 'Open a repository to add or remove its notes. One that PRowlet has no review or note for yet is not listed; keep its first note in a terminal: ',
+    : 'Open a repository to add or remove its notes. For one that is not listed yet, use a terminal: ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
-  onRepoPage
-    ? '. Remove one on its row, or with '
-    : ". Remove one on its repository's page, or with ",
-  h('code', {}, 'prowlet memory remove <id>'),
   '.',
 ]
 const EMPTY = [
   'No notes yet. Add one in a terminal with ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
-  '; every review of that repository is then told it.',
+  '.',
 ]
-const EMPTY_HERE = ['No notes yet. Add one here; every review of this repository is then told it.']
-const REFRESH_WORDS = 'Your notes are read again about every ten seconds.'
+const EMPTY_HERE = ['No notes yet. Add the first one here.']
 
 const SAYS = 'What PRowlet should know about your repositories.'
 
@@ -54,20 +50,28 @@ const aboutNotes = (onRepoPage) =>
     h('p', { class: 'card-line strong' }, WHAT_A_NOTE_DOES),
     h('p', { class: 'card-line' }, WHAT_A_NOTE_CANNOT),
     h('p', { class: 'card-line' }, ...howTo(onRepoPage)),
-    h('p', { class: 'card-line' }, REFRESH_WORDS),
   )
 
 const sideLabel = 'About notes'
 
-/** "6 notes in 3 repositories", counting the repositories whose notes can be read. */
-function totalsWords(repos) {
+/** The figures over the list of repositories, counted over those whose notes can be read. */
+function memoryStrip(repos) {
   const read = repos.filter((r) => r.notes !== null)
-  const notes = read.reduce((sum, r) => sum + r.notes, 0)
+  const sum = (of) => read.reduce((total, r) => total + (of(r) ?? 0), 0)
   const holding = read.filter((r) => r.notes > 0).length
-  return [
-    h('strong', {}, notes === 1 ? '1 note' : `${notes} notes`),
-    ` in ${holding === 1 ? '1 repository' : `${holding} repositories`}`,
-  ]
+  return strip(
+    [
+      { label: 'Notes', value: number(sum((r) => r.notes)), note: 'kept for your repositories' },
+      { label: 'With notes', value: number(holding), note: 'repositories that have one' },
+      { label: 'Repositories', value: number(repos.length), note: 'listed here' },
+      {
+        label: 'Findings set aside',
+        value: number(sum((r) => r.setAside)),
+        note: 'by the notes kept now',
+      },
+    ],
+    'Your notes',
+  )
 }
 
 function reposCard(repos) {
@@ -80,7 +84,6 @@ function reposCard(repos) {
   return h(
     'section',
     { class: 'card table-card scr', 'aria-label': 'Repositories' },
-    h('p', { class: 'card-line mem-totals' }, totalsWords(repos)),
     h(
       'div',
       { class: 'table-scroll', 'data-scroll': 'table' },
@@ -141,9 +144,9 @@ function reposCard(repos) {
   )
 }
 
-/** What the notes kept now have set aside, one bar for each repository that has a figure. Null with none. */
+/** What the notes kept now have set aside, one bar for each repository where they did. Null with none. */
 function setAsideCard(repos) {
-  const known = repos.filter((r) => typeof r.setAside === 'number')
+  const known = repos.filter((r) => r.setAside > 0)
   if (known.length === 0) return null
   const top = Math.max(0, ...known.map((r) => r.setAside))
   const short = ownerless(known.map((r) => r.repository))
@@ -177,6 +180,7 @@ export function memoryIndexView(doc) {
       : reposCard(repos)
   return [
     pageHead('Memory', SAYS),
+    memoryStrip(repos),
     columns(
       [main],
       compact([aboutNotes(false), doc.problem !== null ? null : setAsideCard(repos)]),

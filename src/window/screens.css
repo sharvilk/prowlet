@@ -176,33 +176,12 @@ a.pbtn {
 }
 
 /* Usage: the strip of periods, the cost chart, tokens by pass, the limits and the attempts */
-.usage-strip {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.usage-strip .strip-cell p {
-  margin: 0;
-}
-.strip-tokens {
-  display: block;
-}
-.usage-strip > .average {
-  padding: var(--space-14) var(--space-16);
-}
-.usage-strip .strip-cell {
-  white-space: normal;
-}
-.strip-cell .kpi-n {
-  margin-left: var(--space-8);
-  color: var(--text-2);
-  font-size: 11.5px;
-}
 .cost-card {
   flex: none;
 }
 .attempts {
   min-height: 190px;
+  container-type: inline-size;
 }
 .attempts .when {
   white-space: nowrap;
@@ -289,6 +268,72 @@ a.pbtn {
 .attempts .att-title {
   margin-left: var(--space-8);
   color: var(--text-2);
+}
+/* beside the side column in a smaller window there is no room for the columns: a run is its pull request, and under it
+   its figures */
+@container (max-width: 700px) {
+  .attempts .grid {
+    display: block;
+    min-width: 0;
+  }
+  .attempts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .attempts tbody {
+    display: block;
+  }
+  .attempts tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-10);
+    padding: var(--space-6) 15px;
+    border-bottom: 1px solid var(--line);
+  }
+  /* over the table's own inset of a first and last cell: the row has the inset */
+  .attempts .grid tbody td {
+    padding: 0;
+    border: 0;
+  }
+  .attempts .att-pull {
+    order: -1;
+    flex: 0 0 100%;
+    width: auto;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .attempts .att-title {
+    display: block;
+    margin-left: 0;
+    overflow-wrap: anywhere;
+  }
+  .attempts .took::before {
+    content: 'took ';
+    color: var(--text-2);
+  }
+  .attempts .tokens::after {
+    content: ' output tokens';
+    color: var(--text-2);
+  }
+  /* "not reported" says what was not reported */
+  .attempts .tokens.unreported::before {
+    content: 'tokens ';
+    color: var(--text-2);
+  }
+  .attempts .tokens.unreported::after {
+    content: none;
+  }
+  .attempts .cost.unreported::before {
+    content: 'cost ';
+    color: var(--text-2);
+  }
+  .attempts .grid tbody td.cost {
+    margin-left: auto;
+  }
 }
 .passbar .track {
   display: block;
@@ -565,12 +610,6 @@ dialog.palette .palette-keys {
 }
 
 /* Memory */
-.mem-totals {
-  padding-top: var(--space-12);
-}
-.mem-totals strong {
-  color: var(--text);
-}
 .mem-repos td {
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -661,8 +700,12 @@ dialog.palette .palette-keys {
     grid-template-rows: auto;
   }
 }
-/* The narrowest widths: a history row is its time and label on one line and the sentence under them. */
-@media (max-width: 640px) {
+/* A narrow history, whether the window is narrow or the side column takes its room: a row is its time and label on one
+   line and the sentence under them. */
+section[aria-label='History'] {
+  container-type: inline-size;
+}
+@container (max-width: 640px) {
   .act thead {
     position: absolute;
     width: 1px;
@@ -692,6 +735,9 @@ dialog.palette .palette-keys {
   .act .act-time time {
     flex-wrap: wrap;
   }
+}
+/* The narrowest widths */
+@media (max-width: 640px) {
   .mem-repos a.pbtn {
     height: auto;
     min-height: 30px;
@@ -704,19 +750,6 @@ dialog.palette .palette-keys {
   }
 }
 @media (max-width: 1099px) {
-  main > .columns:has(.act),
-  main > .columns:has(.attempts) {
-    flex: none;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-  }
-  .attempts {
-    max-height: 420px;
-  }
-  main > .columns:has(.act) .table-card {
-    max-height: 100%;
-    flex: none;
-  }
   .set-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -730,12 +763,6 @@ dialog.palette .palette-keys {
   flex: none;
 }
 @media (max-width: 560px) {
-  .usage-strip {
-    flex-wrap: wrap;
-  }
-  .usage-strip > .strip-cell {
-    flex-basis: 45%;
-  }
 }
 
 /* Home's chart is shorter so its right rail fits a 900 px window. */

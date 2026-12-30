@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ASK_PROBLEMS, askFlows } from './askFlows.js'
+import { frameFlows } from './frameFlows.js'
 import { storedTurn } from './asks.js'
 import { SESSION_COOKIE } from '../../../src/core/localApi.js'
 import { engineReason } from '../../../src/core/history.js'
@@ -151,14 +152,13 @@ flow('open', async ({ page }, step) => {
       // something waits, so the first word is the owl's
       'Needs you, reviewing',
       '1 reviewing',
-      '1 queued',
-      '4 backlog',
-      '1 failed',
-      'Usage limit clear',
+      '1 in line',
       'today',
     ])
       assert.ok(bar.includes(word), `status bar lacks "${word}": ${bar}`)
     assert.match(bar, /\$\d+\.\d\d today/)
+    // no news is not said: no usage limit, no failed jobs of all time, no age of a page that is current
+    assert.doesNotMatch(bar, /Usage limit|failed|backlog|Updated|up to date/i)
   })
   await step('the fonts load, with no fallback', async () => {
     const loaded = await page.eval<string[]>(
@@ -229,14 +229,14 @@ flow('home', async ({ page }, step) => {
   await step('every figure is there', async () => {
     for (const label of [
       'Needs you',
-      'Queue',
+      'In line',
       'Reviewed, last hour',
-      'Median wait',
+      'Usual wait',
       'Started today',
     ])
       await has(page, label)
     await has(page, 'Reviewing now')
-    await has(page, 'Ended today')
+    await has(page, 'Finished today')
     await has(page, 'acme/web#131')
   })
   await step('the chart has bars with a height and a line of another colour', async () => {
@@ -244,9 +244,9 @@ flow('home', async ({ page }, step) => {
       `(() => { const bars = [...document.querySelectorAll('.hm-bar')]; return { bar: Math.max(...bars.map((b) => b.getBoundingClientRect().height)), fill: getComputedStyle(bars[0]).fill, line: getComputedStyle(document.querySelector('.hm-line')).stroke } })()`,
     )
     assert.ok(seen.bar > 4, `the tallest bar is ${seen.bar}px`)
-    assert.notEqual(seen.fill, seen.line, 'Arrived and Reviewed are one colour')
+    assert.notEqual(seen.fill, seen.line, 'Asked and Reviewed are one colour')
   })
-  await step('each arc of Ended today draws its own colour', async () => {
+  await step('each arc of Finished today draws its own colour', async () => {
     const strokes = await page.eval<string[]>(
       `[...document.querySelectorAll('.hm-arc')].map((a) => getComputedStyle(a).stroke)`,
     )
@@ -254,12 +254,16 @@ flow('home', async ({ page }, step) => {
     assert.equal(new Set(strokes).size, strokes.length, `arcs share colours: ${strokes}`)
   })
   await step(
-    'the counts agree: Started today covers the reviews run in the hour, and the Ended today rows add up',
+    'the counts agree: Started today covers the reviews run in the hour, and the Finished today rows add up',
     async () => {
       const figures = await page.eval<Record<string, number>>(
         `(() => { const out = {}; for (const k of document.querySelectorAll('.strip-cell')) out[k.querySelector('.strip-label').innerText] = Number(k.querySelector('.strip-value').innerText.replace(/,/g, '')); out.ended = Number(document.querySelector('.hm-total').textContent); out.endedRows = [...document.querySelectorAll('.hm-done-n')].reduce((a, e) => a + Number(e.innerText), 0); return out })()`,
       )
-      assert.equal(figures['ended'], figures['endedRows'], 'the rows do not add up to Ended today')
+      assert.equal(
+        figures['ended'],
+        figures['endedRows'],
+        'the rows do not add up to Finished today',
+      )
       const started = figures['Started today'] ?? 0
       assert.ok(
         started >= (figures['Reviewed, last hour'] ?? 0),
@@ -585,29 +589,35 @@ flow('what happened since', async ({ page }, step) => {
     page.eval<string[]>(
       `[...document.querySelectorAll('#screen .lrow .now')].map((n) => n.innerText.replace(/^Now:\\s*/, '').trim())`,
     )
+  const figures = (): Promise<string[]> =>
+    page.eval<string[]>(
+      `[...document.querySelectorAll('#screen .strip-cell')].map((n) => n.querySelector('.strip-label').innerText + ' ' + n.querySelector('.strip-value').innerText)`,
+    )
   await step(
-    'Approved says what became of each approval, with tiles counted from them',
+    'Approved says what became of each approval, with the figures counted from them',
     async () => {
       await go(page, '#/posted/approved', title('Approved'))
-      assert.deepEqual((await nowWords()).sort(), ['merged', 'no change', 'no change'])
-      for (const text of ['Standing', 'Merged', 'Withdrawn', 'Kept'])
-        assert.ok(await visible(page, text, '.since-tiles'), `the tile ${text}`)
-      const tiles = await page.eval<string[]>(
-        `[...document.querySelectorAll('.since-tiles .kpi')].map((n) => n.querySelector('.kpi-v').innerText)`,
-      )
-      assert.deepEqual(tiles, ['2', '1', '0', '1'])
+      assert.deepEqual((await nowWords()).sort(), ['merged', 'still open', 'still open'])
+      assert.deepEqual(await figures(), [
+        'Still open 2',
+        'Merged 1',
+        'Taken back 0',
+        'Not approved 1',
+      ])
       await page.shot('approved-now')
     },
   )
   await step('Commented says new commits and closed, from what the pass read', async () => {
     await go(page, '#/posted/comments', title('Commented'))
-    assert.deepEqual((await nowWords()).sort(), ['closed', 'new commits since'])
-    assert.equal(await page.count('.since-tiles'), 0)
+    assert.deepEqual((await nowWords()).sort(), ['closed', 'new commits'])
+    assert.deepEqual(
+      (await figures()).map((words) => words.replace(/ \d+$/, '')),
+      ['Still open', 'Merged', 'Approved since', 'To fix first'],
+    )
   })
-  await step('a list without the column has no Now cell and no tiles', async () => {
+  await step('a list without the column has no Now cell', async () => {
     await go(page, '#/posted/failed', title('Failed'))
     assert.equal(await page.count('#screen .now'), 0)
-    assert.equal(await page.count('.since-tiles'), 0)
   })
 })
 
@@ -1038,16 +1048,20 @@ flow('a long name in a narrow place', async ({ page }, step) => {
     await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .now')")
     const lines = await page.eval<number[]>(
       `[...document.querySelectorAll('#screen .ltable .now')]
-        .filter((e) => e.textContent.includes('no change'))
+        .filter((e) => e.textContent.includes('still open'))
         .map((e) => { const r = document.createRange(); r.selectNodeContents(e.lastChild); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size })`,
     )
     assert.ok(lines.length > 0)
     assert.deepEqual([...new Set(lines)], [1])
   })
   await step("Usage's four figures stand level", async () => {
-    await go(page, '#/usage', "!!document.querySelector('#screen .usage-strip .average')")
+    await go(page, '#/usage', title('Usage'))
+    await page.waitFor(
+      "document.querySelectorAll('#screen .strip-cell').length === 4",
+      'the figures',
+    )
     const tops = await page.eval<number[]>(
-      `[...document.querySelectorAll('#screen .usage-strip .strip-label')].map((e) => Math.round(e.getBoundingClientRect().top))`,
+      `[...document.querySelectorAll('#screen .strip .strip-label')].map((e) => Math.round(e.getBoundingClientRect().top))`,
     )
     assert.equal(tops.length, 4)
     assert.equal(new Set(tops).size, 1, `the labels stand at ${tops.join()}`)
@@ -1319,9 +1333,9 @@ flow('narrow window', async ({ page }, step) => {
       await page.waitFor('!document.getElementById("palette").open', 'the palette to close')
     },
   )
-  await step('the status bar still says the state, usage limit and cost', async () => {
+  await step('the status bar still says the state and the cost', async () => {
     const bar = await page.text('#statusbar')
-    assert.ok(RUNNING.test(bar) && bar.includes('Usage limit') && bar.includes('today'), bar)
+    assert.ok(RUNNING.test(bar) && bar.includes('today'), bar)
   })
   await page.viewport(1280)
 })
@@ -1518,7 +1532,7 @@ flow(
       await page.viewport(width, 1300)
       await step(`${width}: Home`, async () => {
         await go(page, '#/', title('Home'))
-        await has(page, 'Ended today')
+        await has(page, 'Finished today')
       })
       await step(`${width}: a repository view`, async () => {
         await go(page, repoView, title('Needs you'))
@@ -1533,7 +1547,7 @@ flow(
       })
       await step(`${width}: Usage`, async () => {
         await go(page, '#/usage', title('Usage'))
-        await has(page, 'Attempts')
+        await has(page, 'Every run')
       })
       await step(`${width}: a pull page with a dismissed finding`, async () => {
         const n = OWN_PULLS.dismissedOut
@@ -1544,7 +1558,7 @@ flow(
         await go(page, '#/', title('Home'))
         await server.stopListening()
         await page.waitFor(
-          "/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          "/Not up to date: last read/.test(document.getElementById('statusbar').innerText)",
           'the stale words',
         )
         const bar = await page.eval<{ ok: boolean }>(
@@ -1554,7 +1568,7 @@ flow(
         await page.shot(`stale-status-bar-${width}`)
         await server.startListening()
         await page.waitFor(
-          "!/Stale: last read/.test(document.getElementById('statusbar').innerText)",
+          "!/Not up to date: last read/.test(document.getElementById('statusbar').innerText)",
           'the stale words to clear',
         )
       })
@@ -1821,10 +1835,10 @@ flow('live', async ({ page, server }, step) => {
     'the status bar says when GitHub was last checked and when the window last heard',
     async () => {
       await page.waitFor(
-        "/GitHub checked [\\s\\S]+Updated /.test(document.getElementById('statusbar').innerText)",
+        "/GitHub checked /.test(document.getElementById('statusbar').innerText)",
         'the freshness words',
       )
-      assert.doesNotMatch(await bar(), /Stale/)
+      assert.doesNotMatch(await bar(), /Updated|Not up to date/)
     },
   )
   let before = 0
@@ -1915,8 +1929,8 @@ flow('a redraw keeps your place', async ({ page }, step) => {
     ['#/memory', 'Memory', 'table'],
   ] as const) {
     await step(`${heading}: the ${name} scroller stays where it was`, async () => {
-      // few repositories have notes: only a low window makes that table scroll
-      await page.viewport(1280, heading === 'Memory' ? 360 : 600)
+      // few repositories have notes: only a low and narrow window, where their rows wrap, makes that table scroll
+      await page.viewport(heading === 'Memory' ? 920 : 1280, heading === 'Memory' ? 360 : 600)
       await go(page, hash, title(heading))
       // the list the owner left open is not always this one
       if (name === 'home-today') await page.click('button[data-list="today"]')
@@ -2050,11 +2064,9 @@ flow('memory', async ({ page, server }, step) => {
         'page',
       )
       for (const words of [
-        'told to every review of its repository',
+        'Every review of the repository is told its notes',
         'but never one about security',
-        'security-sensitive files',
         'prowlet remember <owner/repo> "<fact>"',
-        'prowlet memory remove <id>',
         'acme/api',
         'Could not be read as notes',
       ])
@@ -2069,7 +2081,7 @@ flow('memory', async ({ page, server }, step) => {
         'acme/old Could not be read as notes Open the notes',
         'acme/web 1 1 Open the notes',
       ])
-      await has(page, 'One that PRowlet has no review or note for yet is not listed')
+      await has(page, 'For one that is not listed yet, use a terminal')
     },
   )
   await step('the list at 1024', async () => {
@@ -2727,7 +2739,7 @@ flow(
         await both('note-first-list')
         await page.click('a[data-key="mem-acme/infra"]')
         await page.waitFor(title('acme/infra'), 'the repository page')
-        await has(page, 'No notes yet. Add one here')
+        await has(page, 'No notes yet. Add the first one here')
         assert.equal(await page.count('#note-text'), 1)
         await setField('Migrations run before the deploy')
         await page.click('button[data-action="add-note"]')
@@ -2945,28 +2957,22 @@ flow('backlog', async ({ page, server }, step) => {
     page.eval<string[]>(
       `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText.replace(/\\n(?=\\/|#\\d)/g, ''))`,
     )
-  await step(
-    "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
-    async () => {
-      await go(page, '#/', title('Home'))
-      await page.click('a[data-key="kpi-backlog"]')
-      await page.waitFor(title('Backlog'), 'the Backlog to draw')
-      assert.equal(await hash(page), '#/backlog')
-      const listed = await rows()
-      assert.equal(listed.length, 4)
-      assert.match(listed[0] ?? '', /acme\/web\s*#134/, 'the oldest is first')
-      assert.match(listed[0] ?? '', /Rework the invoice export/)
-      assert.match(listed[0] ?? '', /ana-k/)
-      assert.match(listed[0] ?? '', /Open at the first start/)
-      assert.match(listed[0] ?? '', /2 d/)
-      assert.match(listed.join('\n'), /Found later, but already open before the first start/)
-      await has(page, 'PRowlet does not review them on its own')
-      assert.equal(
-        await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
-        'Backlog',
-      )
-    },
-  )
+  await step('the Backlog lists the oldest first, each row with what it needs', async () => {
+    await go(page, '#/backlog', title('Backlog'))
+    const listed = await rows()
+    assert.equal(listed.length, 4)
+    assert.match(listed[0] ?? '', /acme\/web\s*#134/, 'the oldest is first')
+    assert.match(listed[0] ?? '', /Rework the invoice export/)
+    assert.match(listed[0] ?? '', /ana-k/)
+    assert.match(listed[0] ?? '', /Open at the first start/)
+    assert.match(listed[0] ?? '', /2 d/)
+    assert.match(listed.join('\n'), /Found later, but already open before the first start/)
+    await has(page, 'so it did not start on them by itself')
+    assert.equal(
+      await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
+      'Backlog',
+    )
+  })
   await step('the sidebar opens it too, and marks it current', async () => {
     await go(page, '#/', title('Home'))
     await page.clickText('#side-lists a', 'Backlog')
@@ -3030,8 +3036,7 @@ flow('activity checks', async ({ page }, step) => {
     'the default view hides the checks that found nothing new, and says how many',
     async () => {
       await go(page, '#/activity', title('Activity'))
-      await has(page, '9 routine checks that found nothing new are hidden.')
-      await has(page, 'A dropped review counts under Notices.')
+      await has(page, '9 checks that found nothing new are hidden.')
       shownByDefault = await actRows()
       assert.ok(!(await page.text('#screen')).includes('times,'))
       await has(page, 'found: 1 queued, 1 skipped')
@@ -3057,7 +3062,7 @@ flow('activity checks', async ({ page }, step) => {
     async () => {
       await page.click('button[data-key="checks-toggle"]')
       await page.waitFor(
-        "document.body.innerText.includes('Showing the 9 routine checks')",
+        "document.body.innerText.includes('9 checks that found nothing new are shown')",
         'the checks',
       )
       assert.equal(await actRows(), shownByDefault + 2)
@@ -3118,7 +3123,7 @@ flow('window sizes', async ({ page }, step) => {
       await page.shot(`size-${width}-activity-dropped`)
       await page.click('button[data-key="checks-toggle"]')
       await page.waitFor(
-        "document.body.innerText.includes('Showing the 9 routine checks')",
+        "document.body.innerText.includes('9 checks that found nothing new are shown')",
         'the checks',
       )
       await showRow(page, '6 times,')
@@ -3453,13 +3458,16 @@ flow(
   'the service is unreachable',
   async ({ page, server }, step) => {
     await go(page, '#/', title('Home'))
-    const stale = "/Stale: last read/.test(document.getElementById('statusbar').innerText)"
+    const stale = "/Not up to date: last read/.test(document.getElementById('statusbar').innerText)"
     await step(
       'the status bar says stale, with how long ago the last read was, within a few seconds',
       async () => {
         await server.stopListening()
         await page.waitFor(stale, 'the stale words')
-        assert.match(await page.text('#statusbar'), /Stale: last read (just now|\d+ s ago)/)
+        assert.match(
+          await page.text('#statusbar'),
+          /Not up to date: last read (just now|\d+ s ago)/,
+        )
       },
     )
     await step(
@@ -3479,7 +3487,7 @@ flow(
           }>(
             `(() => { const bar = document.getElementById('statusbar'); const f = bar.querySelector('.sb-fresh'); const b = bar.getBoundingClientRect(); const r = f.getBoundingClientRect(); return { right: r.right, barRight: b.right, clip: f.scrollWidth > f.clientWidth || bar.scrollWidth > bar.clientWidth + 1, text: f.innerText } })()`,
           )
-          assert.match(r.text, /^Stale: last read /, `at ${width}: ${r.text}`)
+          assert.match(r.text, /^Not up to date: last read /, `at ${width}: ${r.text}`)
           assert.ok(
             r.right <= r.barRight + 1,
             `at ${width} the freshness ends at ${r.right}, the bar at ${r.barRight}`,
@@ -3493,7 +3501,7 @@ flow(
     await step('the words go once the service answers again', async () => {
       await server.startListening()
       await page.waitFor(`!(${stale})`, 'the stale words to clear')
-      assert.match(await page.text('#statusbar'), /Updated /)
+      assert.doesNotMatch(await page.text('#statusbar'), /Not up to date/)
     })
   },
   true,
@@ -3659,8 +3667,6 @@ flow('window layout', async ({ page, server }, step) => {
     '#/needs-you',
     '#/needs-you/blockers',
     '#/backlog',
-    '#/people',
-    '#/bots',
     '#/posted/approved',
     '#/pull/acme/api/101',
     '#/activity',
@@ -4067,206 +4073,6 @@ flow('window layout', async ({ page, server }, step) => {
 
 // The last flows before the session ends: they add rows of their own and leave the store changed.
 
-flow('bots', async ({ page, server }, step) => {
-  await step('opens from the sidebar, and says so when no bot has asked', async () => {
-    await go(page, '#/', title('Home'))
-    await page.clickText('#side-lists a', 'Bots')
-    await page.waitFor(title('Bots'), 'the Bots screen')
-    assert.equal(await hash(page), '#/bots')
-    await has(page, 'No pull request from a bot in the repositories PRowlet watches')
-  })
-  await step('lists the pull requests from bots with their links', async () => {
-    const now = Date.now()
-    const skipped = (repo: string, number: number, age: number): void => {
-      server.store.saveCheck({
-        repo,
-        number,
-        seenUpdatedAt: new Date(now - age).toISOString(),
-        verdict: 'skipped',
-        reason: 'bot_author',
-        baseline: false,
-        checkedAt: now - age,
-        fingerprint: null,
-        detail: null,
-      })
-    }
-    skipped('acme/api', 901, 5 * MIN)
-    skipped('acme/web', 902, 90 * MIN)
-    skipped(LONG_REPO, 903, 3000 * MIN)
-    await page.click('#refresh')
-    await page.waitFor(
-      'document.querySelectorAll("#screen tr.lrow.botrow").length === 3',
-      'the rows',
-    )
-    await has(page, 'PRowlet does not review these')
-    await has(page, 'a bot opened it')
-    assert.equal(
-      await page.eval('document.querySelector("#screen tr.lrow.botrow a").href'),
-      'https://github.com/acme/api/pull/901',
-    )
-  })
-  for (const width of [700, 1024, 1440, 1920]) {
-    await step(`${width}: the list fits`, async () => {
-      await page.viewport(width, 900)
-      await sleep(150)
-      await fits(page)
-    })
-  }
-})
-
-flow('people', async ({ page, server }, step) => {
-  const groups = (): Promise<string[]> =>
-    page.eval<string[]>(
-      '[...document.querySelectorAll("#screen .agroup .lgroup-name")].map((e) => e.textContent)',
-    )
-  await step('opens from the sidebar with a group per author, the old address too', async () => {
-    await go(page, '#/', title('Home'))
-    await page.clickText('#side-lists a', 'People')
-    await page.waitFor(title('People'), 'the People screen')
-    assert.equal(await hash(page), '#/people')
-    assert.ok((await groups()).includes('sam-r'))
-    await go(page, '#/next/people', title('People'))
-    await page.waitFor('document.querySelector("#screen .agroup") !== null', 'the groups')
-    assert.equal(
-      await page.eval('document.querySelector("#side-lists [data-key=side-people]").ariaCurrent'),
-      'page',
-    )
-  })
-  await step('a chip shows one author', async () => {
-    await page.click('button[data-key="chip-author:sam-r"]')
-    assert.deepEqual(await groups(), ['sam-r'])
-    await page.click('button[data-key="show-all"]')
-    assert.ok((await groups()).length > 1)
-    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
-    await go(page, '#/needs-you', title('Needs you'))
-    await page.click('button[data-key="chip-repo:acme/web"]')
-    await page.click('button[data-key="show-all"]')
-    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
-    await go(page, '#/people', title('People'))
-  })
-  await step('a row menu dismisses its pull request after asking', async () => {
-    const rows = (): Promise<number> => page.count('#screen .agroup tr.lrow')
-    const before = await rows()
-    await page.click('#screen .agroup tr.lrow details.row-menu summary')
-    await page.click('#screen .agroup tr.lrow details[open] button[data-action="dismiss"]')
-    await confirmAndWait(page)
-    await page.waitFor(
-      `document.querySelectorAll('#screen .agroup tr.lrow').length === ${before - 1}`,
-      'the row to leave',
-    )
-  })
-
-  await step('a long name, 100 pull requests of one author and 100 authors', async () => {
-    const now = Date.now()
-    const waiting = (number: number, author: string, title: string): void => {
-      server.store.saveCheck(
-        {
-          repo: 'acme/api',
-          number,
-          seenUpdatedAt: null,
-          verdict: 'accepted',
-          reason: null,
-          baseline: false,
-          checkedAt: now - 60 * MIN,
-          fingerprint: null,
-          detail: null,
-        },
-        {
-          repo: 'acme/api',
-          number,
-          headSha: headOf(number),
-          baseSha: headOf(1),
-          baseRef: 'main',
-          title,
-          author,
-          via: 'user',
-          state: 'backlog',
-          source: 'notification',
-        },
-      )
-      const id = server.store.raiseNotification({
-        kind: 'needs_you',
-        jobId: null,
-        repo: 'acme/api',
-        number,
-        headSha: headOf(number),
-        title,
-        summary: null,
-        counts: null,
-        reviewId: null,
-        condition: null,
-        episode: null,
-        dry: false,
-        createdAt: now - number * MIN,
-      })
-      assert.notEqual(id, null)
-      server.store.markSent(id as number, now - number * MIN)
-    }
-    for (let i = 0; i < 100; i++) waiting(2000 + i, 'prolific-dev', `Change number ${i}`)
-    for (let i = 0; i < 100; i++) waiting(3000 + i, `dev-${i}`, `One change by author ${i}`)
-    const long = 'an-author-with-a-very-long-login-name-of-39'
-    for (let i = 0; i < 101; i++)
-      waiting(4000 + i, long, i === 0 ? '' : `Long ${'word '.repeat(30)}`)
-    await page.click('#refresh')
-    await page.waitFor('document.querySelectorAll("#screen .agroup").length > 100', 'the groups')
-    assert.deepEqual((await groups()).slice(0, 2), [long, 'prolific-dev'])
-  })
-  for (const width of [700, 1024, 1440, 1920]) {
-    await step(`${width}: the list fits`, async () => {
-      await page.viewport(width, 900)
-      await page.eval('document.querySelector("main").scrollTo(0, 0); window.scrollTo(0, 0)')
-      await sleep(200)
-      await fits(page)
-    })
-  }
-  await step('a list cut at 1000 says so', async () => {
-    const now = Date.now()
-    for (let i = 0; i < 1000; i++) {
-      const id = server.store.raiseNotification({
-        kind: 'needs_you',
-        jobId: null,
-        repo: 'acme/web',
-        number: 5000 + i,
-        headSha: headOf(5000 + i),
-        title: `Older change ${i}`,
-        summary: null,
-        counts: null,
-        reviewId: null,
-        condition: null,
-        episode: null,
-        dry: false,
-        createdAt: now - 60 * MIN,
-      })
-      server.store.markSent(id as number, now - 60 * MIN)
-    }
-    await page.viewport(1440, 900)
-    await page.click('#refresh')
-    await page.waitFor(
-      'document.getElementById("screen").innerText.includes("only the newest 1000")',
-      'the cut notice',
-    )
-    await has(page, 'Only the 500 that have waited longest are listed')
-    await fits(page)
-  })
-  await step('nothing waiting says so, and leads to Bots', async () => {
-    const now = Date.now()
-    for (let pass = 0; pass < 5; pass++)
-      for (const n of server.store.listInboxCandidates(1000)) {
-        if (n.notifiedAt === null) server.store.markHandled(n.id, now)
-        server.store.markTouched(n.id, now)
-      }
-    await page.viewport(1280)
-    await page.click('#refresh')
-    await page.waitFor(
-      'document.getElementById("screen").innerText.includes("Nothing needs you right now")',
-      'the empty list',
-    )
-    await page.shot('people-empty')
-    await page.click('#screen a[data-key="to-bots"]')
-    await page.waitFor(title('Bots'), 'the Bots screen')
-  })
-})
-
 flow('several reviews at once', async ({ page, server }, step) => {
   const now = Date.now()
   const long = 'Keep the retry budget of the upload client across restarts of the whole worker'
@@ -4282,8 +4088,7 @@ flow('several reviews at once', async ({ page, server }, step) => {
       "document.getElementById('screen').innerText.includes('waits for a free place')",
       'the reason a queued review waits',
     )
-    await has(page, 'the passes in progress are not shown')
-    await has(page, 'up to 2 at once')
+    await has(page, 'What they find shows here as each review ends.')
     await fits(page)
     await page.shot('at-once-home-700')
     // a narrow status bar drops the queue, so the count is read at full width
@@ -4605,7 +4410,7 @@ flow(
       server.failWith(null)
       await page.click('button[data-key="retry"]')
       await page.waitFor(title('Home'), 'Home after Retry')
-      await screenSays('Ended today')
+      await screenSays('Finished today')
     })
 
     await step('Back from a pull request keeps the place in a 150-row list', async () => {
@@ -4860,6 +4665,7 @@ flow(
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+frameFlows(flow)
 askFlows(flow)
 
 async function main(): Promise<number> {

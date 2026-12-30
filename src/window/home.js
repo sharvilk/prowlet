@@ -158,58 +158,61 @@ function noCostLine(inbox) {
 export function kpiStrip(inbox, now) {
   const k = inbox.home.kpis
   const cut = inbox.truncated ? '+' : ''
-  const fresh = k.needsYou.newLastHour
   const oldest = k.queue.oldestQueuedAt
   const today = k.today
-  const places = inbox.health.places ?? 1
-  const waited =
-    oldest === null ? null : `oldest waiting ${compactDuration(now - Date.parse(oldest))}`
-  const queueNote = [
-    k.queue.backlog > 0 ? `${number(k.queue.backlog)} in the backlog` : null,
-    waited ?? 'nothing is waiting',
-  ]
   const cells = [
     {
       label: 'Needs you',
       value: `${number(k.needsYou.total)}${cut}`,
       waits: k.needsYou.total > 0,
-      note: [
-        `${plural(k.needsYou.drafts, 'draft', 'drafts')}, ${number(k.needsYou.yourCall)} your call`,
-        fresh > 0 ? `, ${number(fresh)} new in the last hour` : null,
-      ].join(''),
+      note:
+        k.needsYou.total === 0
+          ? 'nothing waits on you'
+          : `${plural(k.needsYou.drafts, 'draft', 'drafts')}, ${number(k.needsYou.yourCall)} your call`,
     },
     {
-      label: 'Queue',
+      label: 'In line',
       value: number(k.queue.queued),
-      note: queueNote.filter((words) => words !== null).join(', '),
-      ...(k.queue.backlog > 0 ? { href: LIST_HREF.backlog, key: 'kpi-backlog' } : {}),
+      ...(oldest !== null
+        ? { note: `longest waits ${compactDuration(now - Date.parse(oldest))}` }
+        : k.queue.backlog > 0
+          ? {
+              note: `${number(k.queue.backlog)} in the backlog`,
+              href: LIST_HREF.backlog,
+              key: 'kpi-backlog',
+            }
+          : { note: 'nothing waits' }),
     },
     {
       label: 'Reviewed, last hour',
       value: number(k.reviewed.lastHour),
-      note: `${number(k.reviewed.arrivedLastHour)} arrived, ${places > 1 ? `up to ${places} at once` : 'one at a time'}`,
+      note: `${number(k.reviewed.arrivedLastHour)} new ${k.reviewed.arrivedLastHour === 1 ? 'request' : 'requests'}`,
     },
     k.wait.medianMs === null
       ? null
       : {
-          label: 'Median wait',
+          label: 'Usual wait',
           value: compactDuration(k.wait.medianMs),
-          note: `to start, ${plural(k.wait.reviews, 'review', 'reviews')}, last 24 hours`,
+          note: 'before a review starts',
+          title: `Half of the ${plural(k.wait.reviews, 'review', 'reviews')} of the last 24 hours started sooner, half later.`,
         },
     {
       label: 'Started today',
       value: number(today.reviews),
       note: [
-        today.dailyCap === null ? 'no daily cap' : `of ${number(today.dailyCap)} allowed`,
+        today.dailyCap === null ? 'no daily limit' : `of ${number(today.dailyCap)} a day`,
         today.costUsd === null ? `, ${noCostLine(inbox)}` : null,
       ].join(''),
     },
     today.costUsd === null
       ? null
       : {
-          label: 'Today, API prices',
-          value: dollars(today.costUsd),
-          note: today.partial ? 'some figures missing' : 'at API prices',
+          label: 'Used today',
+          value: `${dollars(today.costUsd)}${today.partial ? '+' : ''}`,
+          note: 'at API prices, not a bill',
+          title: today.partial
+            ? 'At least this much: Claude did not report the cost of every step.'
+            : null,
         },
   ]
   return strip(compact(cells))
@@ -336,7 +339,7 @@ export function hourWords(label) {
 
 /** The words a screen reader gets for one hour of the chart. */
 export function chartWords(bucket) {
-  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${hourWords(bucket.label)}`
+  const words = `Asked ${bucket.arrived}, reviewed ${bucket.reviewed} at ${hourWords(bucket.label)}`
   return bucket.partial ? `${words}, hour still in progress` : words
 }
 
@@ -736,7 +739,7 @@ function todayBodies(inbox, now, ui) {
       body([
         sectionRow(
           'Needs you',
-          `folded by reason, because there are more than ${FOLD_ABOVE}`,
+          'grouped by reason',
           h(
             'a',
             { class: 'hm-sec-all', href: LIST_HREF.needs, 'data-key': 'all-needs' },
@@ -764,7 +767,7 @@ function todayBodies(inbox, now, ui) {
       body([
         lineRows,
         home.nextMore > 0
-          ? wordsRow(`and ${number(home.nextMore)} more queued`, 'hm-more-line')
+          ? wordsRow(`and ${number(home.nextMore)} more in line`, 'hm-more-line')
           : null,
       ]),
     )
@@ -792,7 +795,9 @@ const note = (words) => h('p', { class: 'hm-note' }, words)
 /** The rows of the list on show, and the quiet words under the table. */
 function listContent(inbox, now, ui, list) {
   const truncated = [
-    inbox.truncated ? note('Older items are not shown: only the newest 1000 are looked at.') : null,
+    inbox.truncated
+      ? note('Only the newest 1,000 that wait on you are read, so older ones are not here.')
+      : null,
     replacedLine(inbox.counts.replaced),
   ]
   if (list === 'today') return { bodies: todayBodies(inbox, now, ui), notes: truncated }
@@ -805,18 +810,25 @@ function listContent(inbox, now, ui, list) {
   if (list === 'own')
     return {
       bodies: [body((inbox.own ?? []).map((i) => tableRow(ownView(i, now, ui.menu))))],
-      notes: [inbox.ownTruncated === true ? note('Older ones are not shown.') : null],
+      notes: [
+        inbox.ownTruncated === true
+          ? note(`These are the newest ${number(inbox.own.length)}.`)
+          : null,
+      ],
     }
   const rows = inbox.home.finished[LIST_ROWS[list]]
   const total = Number(listCount(inbox, list))
   return {
     bodies:
       rows.length === 0 ? [] : [body(rows.map((i) => tableRow(finishedView(i, now, ui.menu))))],
-    empty: 'Nothing finished here in the last 24 hours.',
+    empty: 'Nothing here in the last 24 hours.',
     notes: [
       total > rows.length
-        ? note(
-            `Showing the newest ${number(rows.length)} of ${number(total)}. View all lists the rest.`,
+        ? h(
+            'p',
+            { class: 'hm-note' },
+            `These are the newest ${number(rows.length)}. `,
+            h('a', { href: LIST_HREF[list], 'data-key': 'see-all' }, `See all ${number(total)}`),
           )
         : null,
     ],
@@ -856,11 +868,11 @@ function tableOf(list, bodies) {
         { role: 'row' },
         head('res', 'Result'),
         head('pr', 'Pull request'),
-        head('why', 'Findings, or why'),
+        head('why', 'Findings, or the reason'),
         head('wait', 'Waited'),
         head('took', 'Took'),
         head('cost', 'Cost'),
-        head('age', list === 'needs' ? 'Waiting' : 'Ended'),
+        head('age', list === 'needs' ? 'Waiting' : list === 'today' ? 'When' : 'Ended'),
         head('menu', h('span', { class: 'sr' }, 'Actions')),
       ),
     ),
@@ -868,22 +880,24 @@ function tableOf(list, bodies) {
   )
 }
 
-/** The lists a tab is drawn for: Requested changes and Your own only when they hold something. */
+/** The lists that always have a tab. Any other has one only while it holds something or is on show. */
+const STEADY_LISTS = new Set(['today', 'needs', 'changes', 'approved'])
 const shownLists = (inbox, ui) =>
   HOME_LISTS.filter(
     (name) =>
-      (name !== 'requested' || name === ui.list || inbox.home.outcomes24h.requested > 0) &&
-      (name !== 'own' || (inbox.own?.length ?? 0) > 0),
+      STEADY_LISTS.has(name) ||
+      (name === ui.list && name !== 'own') ||
+      Number.parseInt(listCount(inbox, name), 10) > 0,
   )
 
 const TAB_TITLES = {
   today: () => 'What needs you, what is being reviewed and what ended in the last 24 hours',
   own: () => 'Your own pull requests PRowlet reviewed and did not post',
-  needs: (n) => `${n} pull requests or notices waiting on you now`,
+  needs: () => 'What waits on you now',
 }
 const tabTitle = (name, count) =>
   TAB_TITLES[name]?.(count) ??
-  `${count} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`
+  `${count} of the last 24 hours. A pull request reviewed twice counts twice.`
 
 /** The one table of Home, with the tabs that choose which rows it holds. */
 function tableCard(inbox, now, ui) {
@@ -1001,8 +1015,8 @@ function reviewNote(inbox, state) {
       ? `PRowlet stopped during these reviews. ${START_SERVICE} They run again.`
       : `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
     : several
-      ? 'PRowlet records each pass when its review ends, so the passes in progress are not shown.'
-      : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.'
+      ? 'What they find shows here as each review ends.'
+      : 'What it finds shows here when the review ends.'
   return h('p', { class: 'hm-pass-note' }, words)
 }
 
@@ -1217,14 +1231,14 @@ export function chartCard(inbox) {
       h(
         'h2',
         { id: 'chart-h' },
-        max === 0 ? 'Arrived and reviewed' : `Today, ${hourWords(last.label).replace(':00', '')}`,
+        max === 0 ? 'Asked and reviewed' : `Since ${hourWords(last.label).replace(':00', '')}`,
       ),
       max === 0
         ? null
         : h(
             'p',
             { class: 'hm-legend' },
-            h('span', { class: 'hm-key arr' }, `${number(last.arrived)} arrived`),
+            h('span', { class: 'hm-key arr' }, `${number(last.arrived)} asked`),
             h('span', { class: 'hm-key rev' }, `${number(last.reviewed)} reviewed`),
           ),
     ),
@@ -1232,7 +1246,7 @@ export function chartCard(inbox) {
       ? h(
           'p',
           { class: 'hm-quiet' },
-          `No request arrived and no review finished in the last ${chart.length} hours.`,
+          `Nobody asked and no review finished in the last ${chart.length} hours.`,
         )
       : [
           chartDrawing(chart, chartTop(max)),
@@ -1240,7 +1254,7 @@ export function chartCard(inbox) {
             'ul',
             {
               class: 'sr',
-              'aria-label': `Arrived and reviewed per hour, last ${chart.length} hours`,
+              'aria-label': `Asked and reviewed in each of the last ${chart.length} hours`,
             },
             chart.map((b) => h('li', {}, chartWords(b))),
           ),
@@ -1292,9 +1306,11 @@ function endedCard(inbox) {
   const done = inbox.home.endedToday
   const left = done.draftsLeft + done.yourCall
   const waiting = inbox.home.kpis.needsYou
-  const rows = DONE_ROWS.filter(([key]) => key !== 'requested' || done.requested > 0).map(
-    ([key, words, tone]) => [words, tone, key === 'left' ? left : done[key]],
-  )
+  const rows = DONE_ROWS.map(([key, words, tone]) => [
+    words,
+    tone,
+    key === 'left' ? left : done[key],
+  ])
   const total = rows.reduce((sum, [, , n]) => sum + n, 0)
   // a review that failed was not finished without its owner: nobody finished it
   const without = total - left - done.failed
@@ -1304,16 +1320,18 @@ function endedCard(inbox) {
       class: 'card hm-ended',
       'aria-labelledby': 'done-h',
       title:
-        'Reviews that ended since your day began, one each, by how it ended. Left to you: a private draft for you or the call left to you. A later notice about the same review (an approval held, a push) is not counted again.',
+        'The reviews that ended since your day began, each counted once. Left to you: a draft to post, or a call for you to make.',
     },
     h(
       'div',
       { class: 'hm-head' },
-      h('h2', { id: 'done-h' }, 'Ended today'),
-      total === 0 ? null : h('span', { class: 'card-aside' }, `${number(without)} without you`),
+      h('h2', { id: 'done-h' }, 'Finished today'),
+      total === 0
+        ? null
+        : h('span', { class: 'card-aside' }, `${number(without)} done without you`),
     ),
     total === 0
-      ? h('p', { class: 'hm-quiet' }, 'No review has ended today.')
+      ? h('p', { class: 'hm-quiet' }, 'No review has finished today.')
       : h(
           'div',
           { class: 'hm-done' },
@@ -1321,22 +1339,26 @@ function endedCard(inbox) {
           h(
             'ul',
             { class: 'hm-done-rows' },
-            rows.map(([words, tone, n]) =>
-              h(
-                'li',
-                {},
-                h('span', { class: `hm-square ${tone}`, 'aria-hidden': 'true' }),
-                h('span', { class: 'hm-done-l' }, words),
-                h('span', { class: 'hm-done-n' }, number(n)),
+            rows
+              .filter(([, , n]) => n > 0)
+              .map(([words, tone, n]) =>
+                h(
+                  'li',
+                  {},
+                  h('span', { class: `hm-square ${tone}`, 'aria-hidden': 'true' }),
+                  h('span', { class: 'hm-done-l' }, words),
+                  h('span', { class: 'hm-done-n' }, number(n)),
+                ),
               ),
-            ),
           ),
         ),
-    h(
-      'p',
-      { class: 'hm-waiting' },
-      `Waiting on you now: ${plural(waiting.drafts, 'draft', 'drafts')}, ${number(waiting.yourCall)} your call.`,
-    ),
+    waiting.total === 0
+      ? null
+      : h(
+          'p',
+          { class: 'hm-waiting' },
+          `Waiting on you now: ${plural(waiting.drafts, 'draft', 'drafts')}, ${number(waiting.yourCall)} your call.`,
+        ),
   )
 }
 
@@ -1367,7 +1389,7 @@ export function homeSays(inbox) {
     : ['pull request', 'pull requests']
   const need =
     total === 0
-      ? `No ${what[0]} ${lost ? 'needed' : 'needs'} you`
+      ? `Nothing ${lost ? 'needed' : 'needs'} you`
       : `${spelled(total)}${inbox.truncated ? '+' : ''} ${total === 1 ? what[0] : what[1]} ${lost ? 'needed' : total === 1 ? 'needs' : 'need'} you`
   const reviews = inbox.home.reviewing.length
   const queued = k.queue.queued
@@ -1377,7 +1399,7 @@ export function homeSays(inbox) {
       : `${spelled(reviews)} ${reviews === 1 ? `review ${lost ? 'was' : 'is'}` : `reviews ${lost ? 'were' : 'are'}`} running`
   const line =
     queued === 0
-      ? `none ${lost ? 'waited' : 'waits'} in line`
+      ? `nothing ${lost ? 'was' : 'is'} in line`
       : `${spelled(queued).toLowerCase()} ${queued === 1 ? (lost ? 'was' : 'is') : lost ? 'were' : 'are'} in line`
   const work =
     held !== null

@@ -16,6 +16,38 @@ release. This file is not part of the npm package; each GitHub release quotes it
   repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
   `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
   your first start go to the backlog, later ones are queued.
+- The window's screens stand in one frame: Home, Activity, Usage, Memory, Needs you, a group's page, Backlog and each
+  list of the last 24 hours have their title, one row of figures, then the main card and the column beside it, in the same
+  places, so nothing jumps between them. A group's page holds its pull requests and the preview inside the main card, and
+  Activity and Usage keep their side column beside them in a window 900 pixels wide or more.
+- Needs you, Backlog, Commented and Approved always stand in the sidebar, and Needs you, Commented and Approved among
+  Home's tabs. Drafts ready, Blockers, Your call, Changes asked, No findings, Failed and Your own are there only while
+  they hold something or are open, and a repository only while something of it waits or finished. The results stand in
+  one order: Commented, Approved, Changes asked, No findings, Failed.
+- Each list of what ended has four figures over it: what became of its pull requests, or how many reviews there were and
+  what they used. A figure of pull requests counts each one once. A cost that is only part of the whole shows a plus, and
+  says why on hover.
+- "Why not approved", beside the Approved list, counts each pull request once, by its newest comment, leaves out one
+  approved since, and gives each reason by itself.
+- The status bar says only what is news: no failed jobs of all time, no "Updated just now" or "Usage limit clear", and
+  the time zone only when it is not your Mac's.
+- The Backlog can be narrowed to one repository.
+- The words across the window are plainer, for example "In line" for the queue, "Usual wait", "Finished today" and
+  "These are the newest 10. See all 56".
+
+### Removed
+
+- The People and Bots screens and their sidebar rows. Their old addresses open Needs you.
+- What the window said twice or explained about itself: Activity's card with the share of each kind (the tabs have the
+  counts), the backlog's count in the status bar (the sidebar has it), how many reviews may run at once beside the last
+  hour's (Settings and the status bar have it), and the terminal command for removing a note (its page has a button).
+
+### Fixed
+
+- The owl on an empty list has its eyes.
+- An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
+  Approved list.
+- "In line" on Home leads to the backlog only where it speaks of it.
 - An order to a bot that a finding or a drawing quotes (`@dependabot recreate`) is written with a space after the `@`, so
   no bot reads it as one.
 

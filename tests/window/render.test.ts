@@ -748,7 +748,7 @@ describe('the screens', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Lists', 'Needs you, reviewing', 'Arrived and reviewed', 'Ended today'],
+      ['Home', 'Lists', 'Needs you, reviewing', 'Asked and reviewed', 'Finished today'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
@@ -1032,11 +1032,7 @@ describe('which screen an address names', () => {
       repo: 'acme/api',
       number: 7,
     })
-    assert.deepEqual(render.parseRoute('#/next/bots'), {
-      name: 'bots',
-      title: 'Bots',
-      api: '/api/lists/bots',
-    })
+    assert.deepEqual(render.parseRoute('#/next/bots'), render.parseRoute('#/needs-you'))
     assert.equal(render.parseRoute('#/activity').api, '/api/activity')
     assert.equal(render.parseRoute('#/usage').api, '/api/usage')
     assert.equal(render.parseRoute('#/settings').api, '/api/settings')
@@ -2339,7 +2335,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        ['Waiting on you', 'Not reviewed', 'Last 24 hours', 'Repositories'],
+        ['Waiting', 'Last 24 hours', 'Repositories'],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
@@ -2349,14 +2345,14 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'side-row l1',
           'side-row l2',
           'side-row l1',
-          ...Array.from({ length: 7 }, () => 'side-row l0'),
+          ...Array.from({ length: 5 }, () => 'side-row l0'),
           ...Array.from({ length: 3 }, () => 'side-row l0'),
         ],
       )
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts.slice(0, 10), ['4', '3', '2', '1', '4', '0', '17', '42', '8', '3'])
+      assert.deepEqual(counts.slice(0, 9), ['4', '3', '2', '1', '0', '17', '42', '8', '3'])
       // a repository says what waits there now and what finished there in the last day, in words for a screen reader too
       for (const both of ['2 · 1', '2 · 0', '0 · 1']) assert.ok(texts.includes(both), both)
       assert.ok(texts.includes('2 waiting, 1 finished'))
@@ -2396,7 +2392,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(row?.attrs['href'], `#/needs-you/repo/${long}`)
     })
 
-    it('links every list row to its own screen, the repositories to what waits in them and the author rows to the plain page, and gives the author rows no count', () => {
+    it('links every list row to its own screen and the repositories to what waits in them', () => {
       const links = build(render.sidebarView(mixed)).elements.filter((e) => e.name === 'a')
       const byKey = Object.fromEntries(links.map((e) => [e.attrs['data-key'], e.attrs['href']]))
       assert.deepEqual(
@@ -2409,8 +2405,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           changes: byKey['side-changes'],
           none: byKey['side-none'],
           failed: byKey['side-failed'],
-          people: byKey['side-people'],
-          bots: byKey['side-bots'],
+          backlog: byKey['side-backlog'],
         },
         {
           needs: '#/needs-you',
@@ -2421,8 +2416,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           changes: '#/posted/comments',
           none: '#/posted/no-findings',
           failed: '#/posted/failed',
-          people: '#/people',
-          bots: '#/bots',
+          backlog: '#/backlog',
         },
       )
       assert.deepEqual(
@@ -2469,8 +2463,9 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.ok(cut.includes('4+') && cut.includes('3+'))
       assert.ok(cut.includes('42') && !cut.includes('42+'), 'the last-day counts are true counts')
       const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
-      assert.ok(empty.includes('No repository has anything yet.'))
-      assert.equal(empty.filter((t) => t === '0').length, 10)
+      assert.ok(empty.includes('Nothing in the last 24 hours.'))
+      // Needs you, Backlog, Commented and Approved always stand; the others have no row with nothing in them
+      assert.equal(empty.filter((t) => t === '0').length, 4)
     })
 
     it('lists at most the cap of repositories and names the rest in one line; a notice about PRowlet itself is no repository', () => {
@@ -2692,10 +2687,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('says Running, with the queue, failures, an open usage limit and the cost in mono', () => {
       const text = words({})
-      assert.equal(
-        text,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit clear|$1.50 today',
-      )
+      assert.equal(text, 'Running|1 reviewing|2 in line|$1.50 today')
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
       )
@@ -2730,7 +2722,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('shows the usage limit in the bar too, GitHub requests left only while the record holds them, and no cost when there is none', () => {
       const limited = words({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limited, /Usage limit: until Dec \d, \d{1,2}:\d\d.[AP]M [A-Z].* or sooner/)
+      assert.match(limited, /Claude usage limit until Dec \d, \d{1,2}:\d\d.[AP]M [A-Z].* or sooner/)
       assert.equal(words({}).includes('GitHub requests'), false)
       const held = words({
         reserve: {
@@ -2741,13 +2733,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           dry: false,
         },
       })
-      assert.equal(
-        held,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit clear|$1.50 today',
-      )
+      assert.equal(held, 'Running|1 reviewing|2 in line|GitHub requests left: 1,234|$1.50 today')
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
-        words({ today: { ...health.today, partial: true } }).includes('$1.50 today (partial)'),
+        words({ today: { ...health.today, partial: true } }).includes('at least $1.50 today'),
       )
     })
 
@@ -2989,27 +2978,24 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     ...over,
   })
 
-  it('counts attempts in the singular and the plural', () => {
-    const one = said(
-      render.usageView(
-        usageDoc({ totals: { ...usageDoc().totals, today: t({ attempts: 1 }) } }),
+  it('counts the tries of a period in the singular and the plural, when there are more than reviews', () => {
+    const today = (n: number): string => {
+      const view = render.usageView(
+        usageDoc({ totals: { ...usageDoc().totals, today: t({ attempts: n }) } }),
         NOW,
-      ),
-    )
-    assert.match(one, /· 1 attempt recorded\|/)
-    assert.doesNotMatch(one, /1 attempts/)
-    for (const [n, words] of [
-      [0, '0 attempts'],
-      [2, '2 attempts'],
-    ] as const) {
-      const text = said(
-        render.usageView(
-          usageDoc({ totals: { ...usageDoc().totals, today: t({ attempts: n }) } }),
-          NOW,
-        ),
       )
-      assert.ok(text.includes(words), words)
+      const cell = build(view).elements.find((e) => e.attrs['class'] === 'strip-cell')
+      return String(cell?.attrs['title'])
     }
+    assert.equal(
+      today(1),
+      'Since the start of your day. 1 try in all. Tokens are what Claude wrote.',
+    )
+    assert.equal(
+      today(2),
+      'Since the start of your day. 2 tries in all. Tokens are what Claude wrote.',
+    )
+    assert.equal(today(0), 'Since the start of your day.')
   })
 
   it('says what an empty Usage and an empty Activity are', () => {
@@ -3021,7 +3007,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('says older entries are not shown when a cap cut Activity or Usage, and only then', () => {
+  it('says these are the newest when a cap cut Activity or Usage, and only then', () => {
     const attempt = {
       at: ago(1000),
       repo: 'acme/api',
@@ -3031,20 +3017,20 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       totals: t(),
     }
     const act = { id: 1, at: ago(1000), repo: null, number: null, headSha: null, detail: 'x' }
-    assert.ok(
-      said(render.activityView({ activity: [act], truncated: true }, NOW)).includes(
-        render.OLDER_NOT_SHOWN,
-      ),
+    assert.match(
+      said(render.activityView({ activity: [act], truncated: true }, NOW)),
+      /These are the newest 1 entries\./,
     )
-    assert.ok(
-      !said(render.activityView({ activity: [act], truncated: false }, NOW)).includes(
-        'Older entries',
-      ),
+    assert.doesNotMatch(
+      said(render.activityView({ activity: [act], truncated: false }, NOW)),
+      /These are the newest/,
     )
     const usage = said(render.usageView(usageDoc({ attempts: [attempt], truncated: true }), NOW))
-    assert.ok(usage.includes('Older entries are not shown. The totals above count all of them.'))
+    assert.ok(usage.includes('These are the newest 1. The figures above count all of them.'))
     assert.ok(
-      !said(render.usageView(usageDoc({ attempts: [attempt] }), NOW)).includes('Older entries'),
+      !said(render.usageView(usageDoc({ attempts: [attempt] }), NOW)).includes(
+        'These are the newest',
+      ),
     )
   })
 
@@ -3078,7 +3064,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
   it('says the Home list is cut at 1000 waiting items', () => {
     assert.ok(
       said(render.homeView(inbox({ truncated: true }), NOW)).includes(
-        'Older items are not shown: only the newest 1000 are looked at.',
+        'Only the newest 1,000 that wait on you are read, so older ones are not here.',
       ),
     )
   })
@@ -3399,7 +3385,7 @@ describe('the frame as built', () => {
       home: homeFor(waiting),
     }).texts
     for (const count of ['2+', '1+']) assert.ok(texts.includes(count), count)
-    assert.equal(texts.filter((t) => t === '2+').length, 2, 'Needs you, and People')
+    assert.equal(texts.filter((t) => t === '2+').length, 1, 'Needs you')
     assert.ok(texts.includes('2+ · 0'), 'the repository: waiting (cut) and finished (a true count)')
     assert.equal(texts.filter((t) => t === '1+').length, 3, 'Drafts ready, Blockers, Your call')
     assert.equal(
@@ -3415,9 +3401,16 @@ describe('the frame as built', () => {
   })
 
   it('gives each row its coloured marker, none to a repository, and never hides the words', () => {
+    // something in every list, so every row stands
+    const waiting = [
+      item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
+      item({ id: 3, number: 8, kind: 'needs_you', counts: null }),
+    ]
     const { elements } = sidebar({
-      needsYou: [item()],
-      recent: [item({ id: 2, kind: 'approved' })],
+      needsYou: waiting,
+      home: homeFor(waiting, {
+        outcomes24h: { commented: 1, requested: 0, approved: 1, noFindings: 1, failed: 1 },
+      }),
     })
     const rows = elements.filter((e) => e.name === 'a')
     const marker = (row: Fake): string | null => {
@@ -3438,22 +3431,8 @@ describe('the frame as built', () => {
         'side-changes',
         'side-none',
         'side-failed',
-        'side-people',
-        'side-bots',
       ].map((key) => marker(byKey(key))?.split(' ')[1]?.split('|')[0]),
-      [
-        'amber',
-        'green',
-        'coral',
-        'amber',
-        'clay',
-        'green',
-        'light',
-        'grey',
-        'coral',
-        'blue',
-        'grey',
-      ],
+      ['amber', 'green', 'coral', 'amber', 'clay', 'green', 'light', 'grey', 'coral'],
     )
     // a top row shows its icon, a nested row a small square: both in the list's colour and hidden from readers
     assert.equal(marker(byKey('side-needs')), 'si amber|true')
@@ -3545,10 +3524,7 @@ describe('the frame as built', () => {
         segs.map((e) => [e.kids[0], e.attrs['class']]),
         [
           ['1 reviewing', 'sb-seg q'],
-          ['2 queued', 'sb-seg q'],
-          ['0 backlog', 'sb-seg q'],
-          ['0 failed jobs', 'sb-seg q'],
-          ['Usage limit clear', 'sb-seg sb-clear'],
+          ['2 in line', 'sb-seg q'],
         ],
       )
     })
@@ -3823,4 +3799,100 @@ describe('a name copied by hand', () => {
     )
     assert.equal(render.copiedText('Add retry\n2 h', []), 'Add retry\n2 h')
   })
+})
+
+describe('the sidebar rows that stand only while their list is full', () => {
+  /** An inbox in which each of the rows that come and go has `count` of its own. */
+  const data = (count: 0 | 1) => {
+    const waiting =
+      count === 0
+        ? []
+        : [
+            item({ id: 1, kind: 'draft_ready', counts: { blocker: 1 } }),
+            item({ id: 2, number: 8, kind: 'needs_you', counts: null }),
+          ]
+    return inbox({
+      needsYou: waiting,
+      home: {
+        outcomes24h: {
+          commented: 0,
+          approved: 0,
+          requested: count,
+          noFindings: count,
+          failed: count,
+        },
+      },
+    })
+  }
+  const keys = (count: 0 | 1, hash = ''): unknown[] =>
+    build(render.sidebarView(data(count), hash))
+      .elements.filter((e) => e.name === 'a')
+      .map((e) => e.attrs['data-key'])
+      .filter((key) => !String(key).startsWith('side-repo-'))
+  const steady = ['side-needs', 'side-backlog', 'side-changes', 'side-approved']
+  const passing: [string, string][] = [
+    ['side-drafts', '#/needs-you/drafts'],
+    ['side-blockers', '#/needs-you/blockers'],
+    ['side-call', '#/needs-you/your-call'],
+    ['side-requested', '#/posted/requested'],
+    ['side-none', '#/posted/no-findings'],
+    ['side-failed', '#/posted/failed'],
+  ]
+
+  it('has four rows that always stand, and the others only with something in them', () => {
+    assert.deepEqual(keys(0), steady)
+    assert.deepEqual(keys(1), [
+      'side-needs',
+      'side-drafts',
+      'side-blockers',
+      'side-call',
+      'side-backlog',
+      'side-changes',
+      'side-approved',
+      'side-requested',
+      'side-none',
+      'side-failed',
+    ])
+  })
+
+  it('keeps the row of the list on show when nothing is in it', () => {
+    for (const [key, hash] of passing) {
+      const shown = keys(0, hash)
+      assert.deepEqual(
+        shown.filter((k) => k !== key),
+        steady,
+        key,
+      )
+      assert.ok(shown.includes(key), key)
+    }
+  })
+
+  it('lists a repository only with something waiting or finished, or while it is the one on show', () => {
+    const view = (hash: string): unknown[] =>
+      build(
+        render.sidebarView(
+          inbox({ home: { repos: [{ repo: 'acme/quiet', waiting: 0, finished: 0 }] } }),
+          hash,
+        ),
+      )
+        .elements.map((e) => e.attrs['data-key'])
+        .filter((key) => String(key).startsWith('side-repo-'))
+    assert.deepEqual(view(''), [])
+    assert.deepEqual(view('#/needs-you/repo/acme/quiet'), ['side-repo-acme/quiet'])
+  })
+})
+
+describe('the addresses of the lists that are gone', () => {
+  for (const old of ['#/people', '#/bots', '#/next/people', '#/next/bots']) {
+    it(`opens Needs you for ${old}, and marks its row`, () => {
+      assert.deepEqual(render.parseRoute(old), render.parseRoute('#/needs-you'))
+      const current = build(render.sidebarView(inbox(), old)).elements.filter(
+        (e) => e.attrs['aria-current'] === 'page',
+      )
+      assert.deepEqual(
+        current.map((e) => e.attrs['data-key']),
+        ['side-needs'],
+      )
+    })
+  }
 })

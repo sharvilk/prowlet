@@ -117,11 +117,9 @@ import {
   clickedRowId,
   finishedView,
   backlogView,
-  botsView,
   groupPageView,
   keyAction,
   needsYouView,
-  peopleView,
   newListsUi,
   selectedRow,
   selectionWords,
@@ -179,10 +177,8 @@ const VIEWS = {
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
   backlog: (doc, now) => backlogView(doc, now, listsUi, lastInbox?.health ?? null),
-  people: (doc, now) => peopleView(doc, now, listsUi),
-  bots: (doc, now) => botsView(doc, now),
 }
-const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog', 'people', 'bots']
+const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog']
 
 const screen = document.getElementById('screen')
 const live = document.getElementById('live')
@@ -668,8 +664,6 @@ function fitStatusBar() {
   const drop = [
     ...statusbar.querySelectorAll('.sb-zone'),
     ...statusbar.querySelectorAll('.sb-checked'),
-    // no limit is no news; a limit that holds stays
-    ...statusbar.querySelectorAll('.sb-clear'),
   ]
   for (const seg of drop) seg.hidden = false
   for (const seg of drop) {

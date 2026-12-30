@@ -12,7 +12,6 @@ import {
   FINISHED_ROUTES,
   findingWords,
   githubLink,
-  githubUrl,
   GROUP_TITLES,
   h,
   HOME_GROUPS,
@@ -20,13 +19,11 @@ import {
   LIST_HREF,
   marker,
   number,
-  OLDER_NOT_SHOWN,
   plural,
   pullActions,
   pullHref,
   pullLabel,
   pullName,
-  repoName,
   SEVERITY_MARKER,
   severityParts,
   shownKind,
@@ -36,7 +33,7 @@ import {
   ownerless,
 } from './render.js'
 import { icon } from './icons.js'
-import { banner, columns, findingsMark, pageHead, valueBar, emptyList } from './parts.js'
+import { banner, columns, findingsMark, pageHead, strip, valueBar, emptyList } from './parts.js'
 import { compactDuration, rowAge, rowMenu, titleOf } from './home.js'
 
 const SEVERITY_WORDS = {
@@ -47,20 +44,9 @@ const SEVERITY_WORDS = {
   question: 'Question',
 }
 
-const FINISHED_INTRO = {
-  approved:
-    'PRowlet approved these on GitHub, on the repositories where you turned approving on. Nothing here waits on you.',
-  comments: 'PRowlet posted a Comment review on each of these. Nothing here waits on you.',
-  requested:
-    'PRowlet requested changes on each of these, on the repositories where you turned requesting on. Each row says whether its request stands or was taken back. Nothing here waits on you.',
-  'no-findings':
-    'These reviews found nothing to say, so PRowlet wrote no draft and posted nothing. Nothing here waits on you.',
-  failed: 'These reviews did not finish: PRowlet gave up after its attempts ran out.',
-}
-
 /** The words of the keys the group page answers to. */
 export const GROUP_KEYS_HINT =
-  'Keys: j and k (or the arrows) move the selection, Enter opens the selected pull request.'
+  'Press j and k, or the arrows, to move. Enter opens the pull request.'
 
 export { severityParts }
 
@@ -82,8 +68,6 @@ export function newListsUi(route) {
   return {
     group: preset ?? 'all',
     repo,
-    // the author chosen on People; null for all
-    author: null,
     pinned: repo !== null,
     selected: null,
     menu: null,
@@ -91,12 +75,16 @@ export function newListsUi(route) {
   }
 }
 
+/** The repositories a list can be narrowed to, with their counts: the document's own, else those of its rows. */
+const reposIn = (doc) =>
+  doc.repos ?? tally(doc.rows ?? [], (r) => r.repo).map(([repo, count]) => ({ repo, count }))
+
 const isGroupChip = (value) =>
   value === 'all' || value === 'draft' || value === 'call' || HOME_GROUPS.includes(value)
 
 /**
- * The state after a chip is pressed. `value` is `group:<chip>`, `repo:<owner/name>` or `author:<login>`; a repository or
- * author the page does not list, or anything else, changes nothing. Pressing the one already chosen chooses all again.
+ * The state after a chip is pressed. `value` is `group:<chip>` or `repo:<owner/name>`; a repository the page does not
+ * list, or anything else, changes nothing. Pressing the one already chosen chooses all again.
  */
 export function chooseChip(ui, value, doc) {
   if (typeof value !== 'string') return ui
@@ -105,28 +93,18 @@ export function chooseChip(ui, value, doc) {
   const name = value.slice(at + 1)
   if (kind === 'group' && isGroupChip(name)) return ui.group === name ? ui : { ...ui, group: name }
   if (kind === 'repo' && name === '') return ui.repo === null ? ui : { ...ui, repo: null }
-  if (kind === 'author') {
-    if (name !== '' && !doc.authors.some((a) => a.author === name)) return ui
-    const author = name === '' || ui.author === name ? null : name
-    return author === ui.author ? ui : { ...ui, author }
-  }
-  if (kind === 'repo' && doc.repos.some((r) => r.repo === name))
+  if (kind === 'repo' && reposIn(doc).some((r) => r.repo === name))
     return { ...ui, repo: ui.repo === name ? null : name }
   return ui
 }
 
 /**
  * The state with a chosen repository or group dropped when the document no longer lists it (its last item left): the
- * chip would otherwise be gone and the list empty with no way to see why. Finished lists have no chips; `ui` stays.
+ * chip would otherwise be gone and the list empty with no way to see why.
  */
 export function settleUi(ui, doc) {
-  if (Array.isArray(doc.authors))
-    return ui.author !== null && !doc.authors.some((a) => a.author === ui.author)
-      ? { ...ui, author: null }
-      : ui
-  if (!Array.isArray(doc.repos)) return ui
   const repo =
-    ui.repo !== null && ui.pinned !== true && !doc.repos.some((r) => r.repo === ui.repo)
+    ui.repo !== null && ui.pinned !== true && !reposIn(doc).some((r) => r.repo === ui.repo)
       ? null
       : ui.repo
   const group = Array.isArray(doc.groups) && !groupListed(ui.group, doc) ? 'all' : ui.group
@@ -313,7 +291,7 @@ const ageOf = (row, now, label, title = absoluteTime(row.at)) =>
   )
 
 /** The title, and under it the pull request and who wrote it. */
-const nameColumn = ({ author = true } = {}) => ({
+const nameColumn = () => ({
   key: 'pr',
   head: 'Pull request',
   of: (row) => [
@@ -322,7 +300,7 @@ const nameColumn = ({ author = true } = {}) => ({
       'span',
       { class: 'row-sub' },
       pullName(row.repo, row.number, `ref-${row.id}`),
-      author && typeof row.author === 'string'
+      typeof row.author === 'string'
         ? h('span', { class: 'who cut' }, named('Author: '), row.author)
         : null,
     ),
@@ -439,9 +417,9 @@ function tally(rows, of) {
   return [...counts].sort((a, b) => b[1] - a[1])
 }
 
-/** What a side card counted over, when the list holds fewer rows than there are. */
+/** What a side card counted, when the list holds fewer rows than there are. */
 const countedOver = (shown, total) =>
-  shown < total ? `Counted over the ${number(shown)} listed, of ${number(total)}.` : null
+  shown < total ? `Of the ${number(shown)} listed here, not all ${number(total)}.` : null
 
 /** The first lines of a count, saying how many more there are. */
 function topBars(title, entries, foot = null, tone = 'grey') {
@@ -467,6 +445,16 @@ function byRepository(rows, total) {
   )
 }
 
+const distinct = (rows, of) =>
+  new Set(rows.map(of).filter((v) => v !== null && v !== undefined)).size
+
+/** A figure counted over the listed rows: a plus when there are more than the list holds. */
+const atLeast = (count, cut) => `${number(count)}${cut ? '+' : ''}`
+
+/** How long the one waiting longest has waited; a dash when nothing waits. */
+const longestWait = (rows, now) =>
+  rows.length === 0 ? '–' : rowAge(Math.max(...rows.map((r) => now - Date.parse(r.at))))
+
 /** The one link into a waiting pull request: its draft, or why it was left to the owner. */
 function openLink(row) {
   const href = pullHref(row.repo, row.number)
@@ -479,12 +467,12 @@ function openLink(row) {
   )
 }
 
-/** The columns of what waits on the owner; `author` is left out where the rows stand under their author. */
-const waitingColumns = (now, ui, { author = true } = {}) => [
-  nameColumn({ author }),
+/** The columns of what waits on the owner. */
+const waitingColumns = (now, ui) => [
+  nameColumn(),
   {
     key: 'what',
-    head: 'The worst finding, or why',
+    head: 'Worst finding, or the reason',
     of: (row) => h('span', { class: 'lmain' }, subLine(row), againTag(row.review)),
   },
   { key: 'wait', head: 'Waiting', of: (row) => ageOf(row, now, 'Waiting ') },
@@ -499,9 +487,10 @@ const waitingColumns = (now, ui, { author = true } = {}) => [
   },
 ]
 
-const cutLine = (shown, total) => (shown < total ? note(`Showing ${shown} of ${total}.`) : null)
+const cutLine = (shown, total, which = 'first') =>
+  shown < total ? note(`These are the ${which} ${number(shown)} of ${number(total)}.`) : null
 
-const OLDEST_LOOKED = 'Older items are not shown: only the newest 1000 are looked at.'
+const OLDEST_LOOKED = 'Only the newest 1,000 that wait on you are read, so older ones are not here.'
 
 /** One group of Needs you as a body of the table: its heading row, and its rows unless folded. */
 function groupBody(key, rows, count, now, ui) {
@@ -592,7 +581,7 @@ function showingLine(ui) {
 /** The two kinds of thing that wait on the owner. */
 const twoKinds = () =>
   wordsCard(
-    'Two kinds',
+    'What waits here',
     h(
       'p',
       {},
@@ -605,15 +594,15 @@ const twoKinds = () =>
       h('strong', {}, 'Your call. '),
       'PRowlet left this one to you, and posted no review.',
     ),
-    h('p', { class: 'quiet' }, 'Nothing here was posted or approved.'),
+    h('p', { class: 'quiet' }, 'Nobody else can see any of it yet.'),
   )
 
 /** The longest waiting of the rows, each with a bar for how long. */
 function waitingCard(rows, total, now) {
   const oldest = [...rows].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   return barsCard(
-    'Waiting',
-    'oldest first',
+    'Waiting longest',
+    null,
     oldest.slice(0, SIDE_LINES).map((row) => ({
       label: row.repo === null ? titleOf(row) : `${row.repo.split('/')[1]} #${row.number}`,
       value: Math.max(1, now - Date.parse(row.at)),
@@ -656,27 +645,62 @@ function groupChipCounts(doc, ui) {
   }
 }
 
+/** The figures over Needs you; with a repository chosen they are that repository's. */
+const needsStrip = (counts, rows, now) =>
+  strip(
+    [
+      {
+        label: 'Needs you',
+        value: String(counts.all),
+        note: 'waiting now',
+        waits: counts.all !== 0,
+      },
+      {
+        label: 'Drafts ready',
+        value: String(counts.draft),
+        note: 'for you to post or drop',
+      },
+      { label: 'Your call', value: String(counts.call), note: 'nothing was posted' },
+      {
+        label: 'Waiting longest',
+        value: longestWait(rows, now),
+        note: 'since it was left to you',
+      },
+    ],
+    'What waits on you',
+  )
+
 /** The Needs you screen from `/api/lists/needs-you`: chips, then the drafts and the calls, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
   const counts = groupChipCounts(doc, ui)
-  const title = heading('Needs you', doc.total === 0 ? null : introWords(doc, ui))
+  const title = heading(
+    'Needs you',
+    doc.total === 0 ? 'What PRowlet leaves to you is listed here.' : introWords(doc, ui),
+  )
+  const figures = needsStrip(
+    counts,
+    ui.repo === null ? doc.rows : doc.rows.filter((r) => r.repo === ui.repo),
+    now,
+  )
   if (doc.total === 0)
-    return compact([
+    return [
       title,
-      showingLine(ui),
-      h(
-        'section',
-        { class: 'card lcard' },
-        emptyList(
-          ui.repo === null
-            ? 'Nothing needs you right now.'
-            : `Nothing needs you in ${ui.repo} right now.`,
-          null,
-          'watching',
+      figures,
+      columns(
+        listCard(
+          'Waiting on you',
+          'needs-empty',
+          showingLine(ui),
+          emptyList(
+            ui.repo === null
+              ? 'Nothing needs you right now.'
+              : `Nothing needs you in ${ui.repo} right now.`,
+          ),
         ),
+        twoKinds(),
       ),
-    ])
+    ]
   const tabs = [
     ['All', counts.all, 'all'],
     ['Drafts ready', counts.draft, 'draft'],
@@ -709,6 +733,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       : listTable('Waiting on you', waitingColumns(now, ui), groupBodies(doc, rows, now, ui))
   return [
     title,
+    figures,
     columns(
       listCard(
         'Waiting on you',
@@ -723,7 +748,9 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
         topBars(
           'By author',
           (doc.authors ?? []).flatMap((a) => (a.author === null ? [] : [[a.author, a.count]])),
-          ui.repo === null && ui.group === 'all' ? null : 'Over every waiting pull request.',
+          ui.repo === null && ui.group === 'all'
+            ? null
+            : 'Everything that waits, not only what is listed.',
         ),
       ]),
     ),
@@ -854,55 +881,89 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const rows = visibleRows(doc, ui)
   const on = selectedRow(rows, ui.selected)
   const title = heading(name, null, { href: LIST_HREF.needs, words: 'Needs you' })
+  const chosen = ui.repo === null ? undefined : doc.repos.find((r) => r.repo === ui.repo)
+  const waiting = ui.repo === null ? doc.total : (chosen?.count ?? rows.length)
+  const figures = strip(
+    [
+      { label: 'In this group', value: number(waiting), note: 'waiting on you now' },
+      {
+        label: 'Repositories',
+        value: number(ui.repo === null ? doc.repos.length : 1),
+        note: 'with at least one',
+      },
+      {
+        label: 'Authors',
+        value: atLeast(
+          distinct(rows, (r) => r.author),
+          rows.length < waiting,
+        ),
+        note: 'who asked for your review',
+      },
+      {
+        label: 'Waiting longest',
+        value: longestWait(rows, now),
+        note: 'since it was left to you',
+      },
+    ],
+    name,
+  )
   if (doc.total === 0)
     return [
       title,
-      h(
-        'section',
-        { class: 'card lcard' },
-        emptyList('Nothing in this group right now.', null, 'watching'),
+      figures,
+      columns(
+        listCard(name, 'group-empty', null, emptyList('Nothing in this group right now.')),
+        twoKinds(),
       ),
     ]
-  return [
-    title,
-    h(
-      'div',
-      { class: 'ltools lbare' },
-      chipRow(
-        'Filter by repository',
-        chip('All repositories', doc.total, 'repo:', ui.repo === null),
-        repoChips(doc, ui),
-      ),
+  const list = h(
+    'section',
+    { class: 'gcol', 'aria-label': name },
+    note(
+      doc.part === 'draft'
+        ? 'Oldest first. A draft is grouped by its worst finding.'
+        : 'Oldest first.',
     ),
     h(
       'div',
-      { class: 'split' },
+      { class: 'lscroll', 'data-scroll': 'group' },
+      rows.length === 0
+        ? note('Nothing matches this filter.')
+        : h(
+            'ul',
+            { class: 'gcards' },
+            rows.map((r) => groupCard(r, now, on !== null && r.id === on.id, ui)),
+          ),
+    ),
+    cutLine(doc.rows.length, doc.total),
+    h('p', { class: 'lnote quiet keys' }, GROUP_KEYS_HINT),
+  )
+  // the same two columns as every list: the rows and the preview share the main card
+  return [
+    title,
+    figures,
+    columns(
       h(
         'section',
-        { class: 'gcol', 'aria-label': name },
-        note(
-          doc.part === 'draft'
-            ? 'The worst finding decides the group. Oldest first.'
-            : 'Oldest first.',
-        ),
+        { class: 'card lcard', 'aria-label': name },
         h(
           'div',
-          { class: 'lscroll', 'data-scroll': 'group' },
-          rows.length === 0
-            ? note('Nothing matches this filter.')
-            : h(
-                'ul',
-                { class: 'gcards' },
-                rows.map((r) => groupCard(r, now, on !== null && r.id === on.id, ui)),
-              ),
+          { class: 'ltools' },
+          chipRow(
+            'Filter by repository',
+            chip('All repositories', doc.total, 'repo:', ui.repo === null),
+            repoChips(doc, ui),
+          ),
         ),
-        cutLine(doc.rows.length, doc.total),
-        h('p', { class: 'lnote quiet keys' }, GROUP_KEYS_HINT),
+        h('div', { class: 'split', 'data-scroll': 'split' }, list, previewPanel(on, now)),
       ),
-      previewPanel(on, now),
+      twoKinds(),
     ),
   ]
 }
+
+/** The results a day often has none of: each has a tab only while it holds something or is on show. */
+const RARE_LISTS = new Set(['requested', 'noFindings', 'failed'])
 
 function finishedTabs(current, outcomes) {
   return h(
@@ -911,7 +972,7 @@ function finishedTabs(current, outcomes) {
     Object.entries(FINISHED_ROUTES)
       .filter(
         ([name, list]) =>
-          name === current || list.outcome !== 'requested' || outcomes.requested > 0,
+          name === current || !RARE_LISTS.has(list.outcome) || outcomes[list.outcome] > 0,
       )
       .map(([name, list]) =>
         h(
@@ -927,6 +988,14 @@ function finishedTabs(current, outcomes) {
         ),
       ),
   )
+}
+
+const OWN_POSTED = 'PRowlet posted its review of your own pull request.'
+
+/** The first sentence of a row's reason, whole: the rest is behind it, on hover and on the pull request's page. */
+const firstWhy = (why) => {
+  const words = why === OWN_POSTED ? 'Your own pull request.' : why.replace(`${OWN_POSTED} `, '')
+  return shortWhy(words).split(/(?<=\.)\s/)[0]
 }
 
 /** What PRowlet posted for a row, in words: the findings of a Comment, whether an approval carried comments, or the failure. */
@@ -958,7 +1027,10 @@ function postedCell(row) {
       lead === null || severities.length === 0 ? null : ' ',
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
-    row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, shortWhy(row.why)),
+    // an approval's sentence only counts again what the squares beside it say
+    row.why === null || (row.withComments && severities.length > 0)
+      ? null
+      : h('span', { class: 'sub cut', title: row.why }, firstWhy(row.why)),
     row.request === undefined || row.request === null
       ? null
       : h('span', { class: 'sub cut', title: row.request.detail }, row.request.label),
@@ -966,21 +1038,32 @@ function postedCell(row) {
   )
 }
 
+/** What happened since, in the words of this window. The service's own words name how PRowlet knows it. */
+const SINCE_WORDS = {
+  'approved after the fix': 'approved since',
+  'approval withdrawn': 'taken back',
+  'follow-up reviewed': 'reviewed again',
+  'follow-up queued': 'in line again',
+  'new commits since': 'new commits',
+  'no change': 'still open',
+}
+const sinceWord = (since) => SINCE_WORDS[since.word] ?? since.word
+
 /** What happened to the pull request since PRowlet spoke, as the head-move pass last read it; a dash when it never has. */
 function nowCell(row) {
   const since = row.since
   if (since === null || since === undefined) {
     return h(
       'span',
-      { class: 'now cut quiet', title: 'PRowlet has not read this pull request since it spoke.' },
+      { class: 'now cut quiet', title: 'PRowlet has not looked at this pull request again since.' },
       h('span', { class: 'sr' }, 'Now: '),
       '–',
     )
   }
   const title =
     since.asOf === null
-      ? "From PRowlet's own records of its reviews of this pull request."
-      : `As PRowlet last read it, ${absoluteTime(since.asOf)}`
+      ? "From PRowlet's own record of its reviews."
+      : `When PRowlet last looked, ${absoluteTime(since.asOf)}`
   return h(
     'span',
     {
@@ -988,7 +1071,7 @@ function nowCell(row) {
       title,
     },
     h('span', { class: 'sr' }, 'Now: '),
-    since.word,
+    sinceWord(since),
   )
 }
 
@@ -998,7 +1081,7 @@ function costCell(row) {
   const partial = row.costPartial === true
   return h(
     'span',
-    { title: partial ? 'At least this much: a run reported no cost.' : null },
+    { title: partial ? 'At least this much: Claude did not report the cost of every step.' : null },
     named('Cost '),
     `${dollars(row.costUsd)}${partial ? '+' : ''}`,
   )
@@ -1030,97 +1113,211 @@ function finishedColumns(rows, now, ui) {
   ])
 }
 
-/** What the Approved list says about pull requests that passed review and were not approved. */
+/** A pull request in a side card: the name of its repository and its number, to its page. */
+function shortPull(ref, reason) {
+  const [repo, num] = ref.split('#')
+  return h(
+    'a',
+    {
+      class: 'held-pull',
+      href: pullHref(repo, Number(num)),
+      'data-key': `held-${reason}-${ref}`,
+      title: ref,
+    },
+    `${repo.split('/')[1]} #${num}`,
+  )
+}
+
+/** What the Approved list says about pull requests that got comments and no approval. */
 function heldPanel(held) {
   if (held === undefined || held.count === 0) return null
   const max = Math.max(0, ...held.reasons.map((r) => r.count))
+  const more = held.reasonCount - held.reasons.length
   return h(
     'section',
     { class: 'card lbars lheld', 'aria-labelledby': 'held-h' },
     h(
       'h2',
       { id: 'held-h' },
-      'Kept from approval',
-      h('span', { class: 'card-aside' }, String(held.count)),
-    ),
-    h(
-      'p',
-      { class: 'quiet' },
-      held.cut
-        ? 'These got a Comment review but no approval, among the newest Comment reviews.'
-        : 'These got a Comment review but no approval.',
+      'Why not approved',
+      h('span', { class: 'card-aside' }, plural(held.count, 'pull request', 'pull requests')),
     ),
     h(
       'ul',
       { class: 'held-rows' },
-      held.reasons.map((r) =>
+      held.reasons.map((r, at) =>
         h(
           'li',
           { class: 'held-row' },
-          h(
-            'span',
-            { class: 'held-s' },
-            r.sentence,
-            Array.isArray(r.pulls) && r.pulls.length > 0
-              ? h('span', { class: 'quiet' }, ` ${r.pulls.join(', ')}`)
-              : null,
-          ),
+          h('span', { class: 'held-s' }, r.sentence),
           h('span', { class: 'held-n' }, String(r.count)),
           valueBar(r.count, max, 'amber'),
+          r.pulls.length === 0
+            ? null
+            : h(
+                'span',
+                { class: 'held-pulls quiet' },
+                r.pulls.map((ref) => shortPull(ref, at)),
+                r.count > r.pulls.length ? `and ${number(r.count - r.pulls.length)} more` : null,
+              ),
         ),
       ),
     ),
-    held.reasonCount > held.reasons.length
-      ? h(
-          'p',
-          { class: 'quiet' },
-          `and ${plural(held.reasonCount - held.reasons.length, 'more reason', 'more reasons')}`,
+    more > 0 || held.cut
+      ? note(
+          [
+            more > 0 ? `and ${plural(more, 'more reason', 'more reasons')}.` : null,
+            held.cut ? 'From the newest comments only.' : null,
+          ]
+            .filter((w) => w !== null)
+            .join(' '),
         )
       : null,
   )
 }
 
-/** "as of 2 h ago": how old the oldest read behind a count is. */
-function asOfWords(iso, now) {
-  const age = rowAge(now - Date.parse(iso))
-  return age === 'now' ? 'as of now' : `as of ${age} ago`
+/** The newest row of each pull request: rows come newest first, and one reviewed twice counts once. */
+function newestOfEach(rows) {
+  const seen = new Set()
+  return rows.filter((r) => {
+    if (r.repo === null || r.number === null) return true
+    const key = `${r.repo}#${r.number}`.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
-/** The Approved list's tiles: what became of the listed pull requests' approvals, and how many were kept from approval. */
-function sinceTiles(doc, now) {
-  if (doc.tiles === undefined) return null
-  const kept = doc.held === undefined ? 0 : doc.held.count
-  const tile = (label, value, line, tone = '') =>
-    h(
-      'li',
-      { class: 'strip-cell kpi', 'data-key': `tile-${label.toLowerCase()}` },
-      h('p', { class: 'strip-label kpi-l' }, label),
-      h('p', { class: `strip-value kpi-v ${tone}`.trim() }, number(value)),
-      h('p', { class: 'strip-note kpi-s' }, line),
+/** What ends a pull request's place among the open ones, on the lists of what PRowlet did. */
+const OVER = new Set(['merged', 'closed'])
+const mustFix = (counts) => (counts?.blocker ?? 0) + (counts?.major ?? 0)
+/** The ledger's words for a request that was taken back; one not confirmed or not found is not that. */
+const TAKEN_BACK = 'Request taken back'
+
+/**
+ * The four figures over each list of what ended: first what is still going on, then what is over. They count the listed
+ * pull requests, each once by its newest row. One PRowlet has not looked at again is open as far as anything says.
+ */
+const FINISHED_FIGURES = {
+  approved: (doc, each, figure) => {
+    const is = (word) => each.filter((r) => r.since?.word === word).length
+    const back = is('approval withdrawn')
+    const open = each.filter((r) => !OVER.has(r.since?.word)).length - back
+    return [
+      {
+        label: 'Still open',
+        value: figure(open),
+        note: 'not seen merged or closed',
+        good: open > 0,
+      },
+      { label: 'Merged', value: figure(is('merged')), note: 'since the approval' },
+      { label: 'Taken back', value: figure(back), note: 'by PRowlet' },
+      {
+        label: 'Not approved',
+        value: atLeast(doc.held?.count ?? 0, doc.held?.cut === true),
+        note: 'got comments instead',
+      },
+    ]
+  },
+  comments: (doc, each, figure) => {
+    const is = (word) => each.filter((r) => r.since?.word === word).length
+    const approved = is('approved after the fix')
+    const open = each.filter(
+      (r) => !OVER.has(r.since?.word) && r.since?.word !== 'approved after the fix',
     )
-  return h(
-    'ul',
-    { class: 'card strip since-tiles', 'aria-label': 'What became of these approvals' },
-    tile(
-      'Standing',
-      doc.tiles.standing,
-      doc.tiles.standingAsOf === null
-        ? 'approval still stands'
-        : `approval still stands, ${asOfWords(doc.tiles.standingAsOf, now)}`,
-      'good',
-    ),
-    tile('Merged', doc.tiles.merged, 'merged since'),
-    tile('Withdrawn', doc.tiles.withdrawn, 'approval taken back'),
-    tile('Kept', kept, 'kept from approval'),
-  )
+    const fix = open.filter((r) => mustFix(r.counts) > 0).length
+    return [
+      { label: 'Still open', value: figure(open.length), note: 'not seen merged or closed' },
+      { label: 'Merged', value: figure(is('merged')), note: 'since the comments' },
+      {
+        label: 'Approved since',
+        value: figure(approved),
+        note: 'after a fix',
+        good: approved > 0,
+      },
+      {
+        label: 'To fix first',
+        value: figure(fix),
+        note: 'with a blocker or a major',
+        waits: fix > 0,
+      },
+    ]
+  },
+  requested: (doc, each, figure) => {
+    const stands = each.filter((r) => r.request?.stands === true).length
+    return [
+      {
+        label: 'Still asked',
+        value: figure(stands),
+        note: 'the request stands',
+        waits: stands > 0,
+      },
+      {
+        label: 'Merged',
+        value: figure(each.filter((r) => r.since?.word === 'merged').length),
+        note: 'since the request',
+      },
+      {
+        label: 'Taken back',
+        value: figure(each.filter((r) => r.request?.label === TAKEN_BACK).length),
+        note: 'by PRowlet',
+      },
+      {
+        label: 'Serious findings',
+        value: figure(each.reduce((sum, r) => sum + mustFix(r.counts), 0)),
+        note: 'blockers and majors',
+      },
+    ]
+  },
 }
+
+/** The figures of a list that says nothing of what happened since: how much there is and what it took. */
+function plainFigures(doc, each, figure) {
+  return [
+    { label: 'Reviews', value: number(doc.total), note: 'in the last 24 hours' },
+    { label: 'Pull requests', value: figure(each.length), note: 'each counted once' },
+    {
+      label: 'Repositories',
+      value: figure(distinct(doc.rows, (r) => r.repo)),
+      note: 'with at least one',
+    },
+    usedFigure(doc),
+  ]
+}
+
+/** What the listed reviews cost: a plus when it is at least that much, and a dash when no cost is known at all. */
+function usedFigure(doc) {
+  const costs = doc.rows.flatMap((r) => (typeof r.costUsd === 'number' ? [r.costUsd] : []))
+  if (doc.rows.length > 0 && costs.length === 0)
+    return { label: 'Used', value: '–', note: 'no cost was reported' }
+  const unreported = costs.length < doc.rows.length || doc.rows.some((r) => r.costPartial === true)
+  const why = unreported
+    ? 'Claude did not report the cost of every step.'
+    : doc.truncated
+      ? 'only the listed reviews are counted.'
+      : null
+  return {
+    label: 'Used',
+    value: `${dollars(costs.reduce((sum, c) => sum + c, 0))}${why === null ? '' : '+'}`,
+    note: 'at API prices, not a bill',
+    title: why === null ? null : `At least this much: ${why}`,
+  }
+}
+
+const finishedStrip = (list, doc) =>
+  strip(
+    (FINISHED_FIGURES[list] ?? plainFigures)(doc, newestOfEach(doc.rows), (count) =>
+      atLeast(count, doc.truncated === true),
+    ),
+    'What became of these',
+  )
 
 /** The words of the Now column, the tone of each. */
 const SINCE_TONE = {
   merged: 'violet',
-  'approved after the fix': 'green',
-  'new commits since': 'amber',
-  'approval withdrawn': 'pink',
+  'approved since': 'green',
+  'new commits': 'amber',
+  'taken back': 'pink',
 }
 
 /** How far the ring of "What happened since" goes round: a circle of radius 40. */
@@ -1128,7 +1325,7 @@ const RING = 2 * Math.PI * 40
 
 /** What the pull requests of the list did after PRowlet spoke, as a ring and its numbers. Null when no row says. */
 function sinceCard(rows, total) {
-  const entries = tally(rows, (r) => r.since?.word)
+  const entries = tally(rows, (r) => (r.since ? sinceWord(r.since) : null))
   if (entries.length === 0) return null
   const known = entries.reduce((sum, [, n]) => sum + n, 0)
   let from = 0
@@ -1146,7 +1343,7 @@ function sinceCard(rows, total) {
     return arc
   })
   const foot = [
-    known < rows.length ? `${number(rows.length - known)} not read since.` : null,
+    known < rows.length ? `${number(rows.length - known)} not looked at again yet.` : null,
     countedOver(rows.length, total),
   ].filter((w) => w !== null)
   return h(
@@ -1191,59 +1388,71 @@ function foundCard(rows, total) {
       : []
   })
   const all = items.reduce((sum, i) => sum + i.value, 0)
-  return barsCard(
-    'What they found',
-    plural(all, 'finding', 'findings'),
-    items,
-    countedOver(rows.length, total),
-  )
+  return barsCard('Findings', number(all), items, countedOver(rows.length, total))
 }
 
-/** The sentence beside the title of each list of what ended. */
-const FINISHED_SAYS = {
-  approved: 'PRowlet approved these on GitHub. Nothing here waits on you.',
-  comments: 'Comment reviews of the last 24 hours. Nothing here waits on you.',
-  requested: 'PRowlet requested changes on these. Nothing here waits on you.',
-  'no-findings': 'Reviews that found nothing. Nothing here waits on you.',
-  failed: 'These reviews did not finish.',
+/** Of each list of what ended: the sentence beside its title, what an empty one says, and what it is. */
+const FINISHED_TEXT = {
+  approved: {
+    says: 'Pull requests PRowlet approved in the last 24 hours.',
+    empty: 'Nothing was approved in the last 24 hours.',
+    about:
+      'PRowlet approves on GitHub in your name, in the repositories where you turned approving on.',
+  },
+  comments: {
+    says: 'Reviews PRowlet posted as comments in the last 24 hours.',
+    empty: 'No review was posted in the last 24 hours.',
+    about: 'A review posted as comments neither approves nor blocks the pull request.',
+  },
+  requested: {
+    says: 'Pull requests PRowlet asked changes on in the last 24 hours.',
+    empty: 'No changes were asked for in the last 24 hours.',
+    about:
+      'PRowlet asks for changes on GitHub in your name, in the repositories where you turned that on. It takes the request back once the author has fixed it.',
+  },
+  'no-findings': {
+    says: 'Reviews of the last 24 hours that had nothing to say.',
+    empty: 'No review came back empty in the last 24 hours.',
+    about: 'When a review has nothing to say, PRowlet writes no draft and posts nothing.',
+  },
+  failed: {
+    says: 'Reviews that did not finish in the last 24 hours.',
+    empty: 'No review failed in the last 24 hours.',
+    about: 'PRowlet tried these several times and gave up. Review again starts one over.',
+  },
 }
 
 /** One of the lists of what ended in the last 24 hours, from `/api/lists/<name>`; `route.list` says which. */
 export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'comments' }) {
   const { title } = FINISHED_ROUTES[route.list]
+  const words = FINISHED_TEXT[route.list]
   const rows = doc.rows
-  const body =
-    rows.length === 0
-      ? emptyList('Nothing finished in the last 24 hours.', null, 'watching')
-      : listTable(title, finishedColumns(rows, now, ui), [{ rows }], { rowClass: 'frow' })
-  return compact([
-    heading(title, FINISHED_SAYS[route.list]),
-    sinceTiles(doc, now),
+  return [
+    heading(title, words.says),
+    finishedStrip(route.list, doc),
     columns(
       listCard(
         title,
         `finished-${route.list}-${ui.repo ?? 'all'}`,
         h('div', { class: 'ltools' }, finishedTabs(route.list, doc.outcomes)),
-        body,
-        compact([
-          doc.truncated
-            ? note(`${OLDER_NOT_SHOWN} Showing the newest ${rows.length} of ${doc.total}.`)
-            : null,
-          note(FINISHED_INTRO[route.list]),
-        ]),
+        rows.length === 0
+          ? emptyList(words.empty)
+          : listTable(title, finishedColumns(rows, now, ui), [{ rows }], { rowClass: 'frow' }),
+        compact([doc.truncated ? cutLine(rows.length, doc.total, 'newest') : null]),
       ),
       compact([
-        route.list === 'approved' ? heldPanel(doc.held) : null,
+        rows.length === 0 ? wordsCard('About this list', h('p', {}, words.about)) : null,
         sinceCard(rows, doc.total),
         foundCard(rows, doc.total),
+        route.list === 'approved' ? heldPanel(doc.held) : null,
         byRepository(rows, doc.total),
       ]),
     ),
-  ])
+  ]
 }
 
 const BACKLOG_INTRO =
-  'These pull requests were already waiting for your review when PRowlet first started. PRowlet does not review them on its own; Review now puts one in the queue.'
+  'These pull requests were open before PRowlet first started, so it did not start on them by itself. Review now puts one in line.'
 
 /** How long the backlog's rows have waited, in weeks. */
 const WEEKS = [
@@ -1260,7 +1469,7 @@ function waitedCard(rows, total, now) {
     WEEKS.find(([, days]) => now - Date.parse(row.at) < days * DAY_MS)?.[0] ?? 'Older'
   const counts = new Map(tally(rows, weekOf))
   return barsCard(
-    'How long they have waited',
+    'How long they have been here',
     null,
     WEEKS.flatMap(([label]) =>
       counts.has(label)
@@ -1280,8 +1489,8 @@ const backlogColumns = (now, ui) => [
   },
   {
     key: 'wait',
-    head: 'Waiting',
-    of: (row) => ageOf(row, now, 'Waiting ', `Held back ${absoluteTime(row.at)}`),
+    head: 'Here for',
+    of: (row) => ageOf(row, now, 'Here for ', `In the backlog since ${absoluteTime(row.at)}`),
   },
   {
     key: 'go',
@@ -1305,266 +1514,56 @@ const backlogColumns = (now, ui) => [
 /** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
 export function backlogView(doc, now, ui = newListsUi(null), health = null) {
   const hold = health === null ? null : holdWords(health)
-  const rows = doc.rows
-  const title = heading('Backlog', 'Not reviewed yet. PRowlet reviews one when you ask for it.')
-  const held =
-    hold === null ? null : banner({ title: hold, text: 'Nothing starts until that changes.' })
-  const about = wordsCard('What the backlog is', h('p', {}, BACKLOG_INTRO))
+  const rows = visibleRows(doc, ui)
+  const repos = reposIn(doc)
   return compact([
-    title,
-    held,
+    heading('Backlog', 'Not reviewed yet. PRowlet starts one when you ask.'),
+    strip(
+      [
+        { label: 'In the backlog', value: number(doc.total), note: 'not reviewed' },
+        {
+          label: 'Repositories',
+          value: atLeast(repos.length, doc.rows.length < doc.total),
+          note: 'with at least one',
+        },
+        {
+          label: 'Authors',
+          value: atLeast(
+            distinct(doc.rows, (r) => r.author),
+            doc.rows.length < doc.total,
+          ),
+          note: 'who asked for your review',
+        },
+        { label: 'Here longest', value: longestWait(doc.rows, now), note: 'in the backlog' },
+      ],
+      'The backlog',
+    ),
+    hold === null ? null : banner({ title: hold, text: 'Nothing starts until that changes.' }),
     columns(
       listCard(
         'Backlog',
-        'backlog',
-        null,
+        `backlog-${ui.repo ?? 'all'}`,
+        repos.length === 0
+          ? null
+          : h(
+              'div',
+              { class: 'ltools' },
+              chipRow(
+                'Filter by repository',
+                chip('All repositories', doc.total, 'repo:', ui.repo === null),
+                repoChips({ repos }, ui),
+              ),
+            ),
         rows.length === 0
-          ? emptyList('Nothing is in the backlog.', null, 'watching')
+          ? emptyList('Nothing is in the backlog.')
           : listTable('Backlog', backlogColumns(now, ui), [{ rows }], { rowClass: 'brow' }),
-        compact([
-          doc.truncated
-            ? note(
-                `Showing the oldest ${number(rows.length)} of ${number(doc.total)}. Review the oldest ones to see the rest.`,
-              )
-            : null,
-        ]),
-      ),
-      compact([about, waitedCard(rows, doc.total, now), byRepository(rows, doc.total)]),
-    ),
-  ])
-}
-
-/** The most authors with a chip of their own; every author keeps a group below. */
-const AUTHOR_CHIPS = 30
-
-const authorName = (author) => author ?? 'Author not recorded'
-
-const botsLink = () => h('a', { href: LIST_HREF.bots, 'data-key': 'to-bots' }, 'Bots')
-
-function authorBody(group, at, now) {
-  const name = authorName(group.author)
-  const oldest = group.rows[0]
-  const rest = group.count - group.rows.length
-  return {
-    attrs: { class: 'lgroup agroup', 'aria-labelledby': `la-${at}` },
-    head: [
-      h('h2', { id: `la-${at}`, class: 'lgroup-name cut', title: name }, name),
-      h('span', { class: 'grp-n' }, number(group.count)),
-      oldest === undefined
-        ? null
-        : h(
-            'span',
-            { class: 'grp-meta cut' },
-            `oldest ${compactDuration(now - Date.parse(oldest.at))}`,
-          ),
-      rest > 0
-        ? h(
-            'span',
-            { class: 'agroup-more quiet' },
-            `${number(rest)} more, shown as the ones above are dealt with.`,
-          )
-        : null,
-    ],
-    rows: group.rows,
-  }
-}
-
-function authorChips(doc, ui) {
-  const named = doc.authors.filter((a) => a.author !== null)
-  const shown = named.filter((a, i) => i < AUTHOR_CHIPS || a.author === ui.author)
-  if (shown.length === 0) return null
-  return h(
-    'div',
-    { class: 'chips', role: 'group', 'aria-label': 'Filter by author' },
-    chip('All authors', `${doc.total}${doc.truncated ? '+' : ''}`, 'author:', ui.author === null),
-    shown.map((a) =>
-      chip(a.author, a.count, `author:${a.author}`, ui.author === a.author, 'chip-author'),
-    ),
-    named.length > shown.length
-      ? h('span', { class: 'quiet' }, `and ${number(named.length - shown.length)} more below`)
-      : null,
-  )
-}
-
-/** People and Bots are one screen in two parts. */
-const peopleTabs = (current, count) =>
-  h(
-    'nav',
-    { class: 'ftabs track-tabs', 'aria-label': 'People and bots' },
-    [
-      ['People', LIST_HREF.people, 'to-people'],
-      ['Bots', LIST_HREF.bots, 'to-bots'],
-    ].map(([label, href, key]) =>
-      h(
-        'a',
-        {
-          class: 'track-tab',
-          href,
-          'data-key': key,
-          'aria-current': label === current ? 'page' : null,
-        },
-        h('span', {}, label),
-        label === current ? h('span', { class: 'ltab-n' }, String(count)) : null,
-      ),
-    ),
-  )
-
-const PEOPLE_SAYS = 'The pull requests that need you, by who wrote them: the most waiting first.'
-
-/** The People screen from `/api/lists/people`: what needs you, a group per author. */
-export function peopleView(doc, now, ui = newListsUi(null)) {
-  const chosen = doc.authors.find((a) => a.author !== null && a.author === ui.author)
-  const groups = chosen === undefined ? doc.authors : [chosen]
-  const listed = doc.authors.reduce((sum, a) => sum + a.rows.length, 0)
-  const title = heading('People', doc.total === 0 ? null : PEOPLE_SAYS)
-  const showing =
-    chosen === undefined
-      ? null
-      : h(
-          'p',
-          { class: 'showing' },
-          `Showing ${chosen.author} · `,
-          h(
-            'button',
-            { type: 'button', class: 'lquiet', 'data-chip': 'author:', 'data-key': 'show-all' },
-            'Show all',
-          ),
-        )
-  if (doc.total === 0)
-    return [
-      title,
-      h(
-        'section',
-        { class: 'card lcard', 'aria-label': 'Pull requests by author' },
-        h('div', { class: 'ltools' }, peopleTabs('People', 0)),
-        emptyList('Nothing needs you right now.', null, 'watching'),
-        note(
-          'A pull request that needs you is listed here under its author. PRowlet does not review pull requests opened by bots: see ',
-          botsLink(),
-          '.',
-        ),
-      ),
-    ]
-  const named = doc.authors.filter((a) => a.author !== null)
-  return [
-    title,
-    columns(
-      listCard(
-        'Pull requests by author',
-        `people-${ui.author ?? 'all'}`,
-        h(
-          'div',
-          { class: 'ltools' },
-          peopleTabs('People', doc.total),
-          authorChips(doc, ui),
-          showing,
-        ),
-        listTable(
-          'Pull requests by author',
-          waitingColumns(now, ui, { author: false }),
-          groups.map((group, at) => authorBody(group, at, now)),
-        ),
-        compact([
-          listed < doc.total
-            ? note(
-                `Only the ${number(listed)} that have waited longest are listed. The counts are of all of them.`,
-              )
-            : null,
-          doc.truncated ? note(OLDEST_LOOKED) : null,
-          note('Pull requests from bots are not reviewed, so none are here: see ', botsLink(), '.'),
-        ]),
+        compact([cutLine(doc.rows.length, doc.total, 'oldest')]),
       ),
       compact([
-        topBars(
-          'Waiting per author',
-          named.map((a) => [a.author, a.count]),
-          null,
-          'amber',
-        ),
-        barsCard(
-          'Oldest one of each',
-          null,
-          named
-            .filter((a) => a.rows.length > 0)
-            .slice(0, SIDE_LINES)
-            .map((a) => ({
-              label: a.author,
-              value: Math.max(1, now - Date.parse(a.rows[0].at)),
-              words: rowAge(now - Date.parse(a.rows[0].at)),
-            })),
-        ),
-        twoKinds(),
-      ]),
-    ),
-  ]
-}
-
-/** A pull request PRowlet has no page for, so its name goes to GitHub. */
-function githubName(repo, num) {
-  const label = `${repo}#${num}`
-  return h(
-    'a',
-    {
-      class: 'repo',
-      href: githubUrl(repo, num),
-      target: '_blank',
-      title: `${label} (opens GitHub in a new window)`,
-      'data-key': `bot-${label}`,
-    },
-    repoName(repo),
-    h('span', { class: 'rnum' }, `#${num}`),
-  )
-}
-
-const botColumns = (now) => [
-  { key: 'pr', head: 'Pull request', of: (row) => githubName(row.repo, row.number) },
-  {
-    key: 'why',
-    head: 'Why it is left alone',
-    of: (row) => h('span', { class: 'quiet bot-why' }, `Not reviewed: ${row.why}`),
-  },
-  {
-    key: 'wait',
-    head: 'Last read',
-    of: (row) => ageOf(row, now, 'Last read ', `Last read ${absoluteTime(row.at)}`),
-  },
-]
-
-/** The Bots screen from `/api/lists/bots`: the pull requests from bots that asked for your review. */
-export function botsView(doc, now) {
-  const days = `the past ${plural(doc.days, 'day', 'days')}`
-  const card = listCard(
-    'Bots',
-    'bots',
-    h('div', { class: 'ltools' }, peopleTabs('Bots', doc.total)),
-    doc.total === 0
-      ? emptyList(
-          `No pull request from a bot in the repositories PRowlet watches has asked for your review in ${days}. One that does is listed here; review it on GitHub.`,
-          null,
-          'watching',
-        )
-      : listTable('Bots', botColumns(now), [{ rows: doc.rows }], { rowClass: 'botrow' }),
-    compact([
-      doc.truncated
-        ? note(`Showing the newest ${number(doc.rows.length)} of ${number(doc.total)}.`)
-        : null,
-    ]),
-  )
-  return [
-    heading('Bots', 'PRowlet does not review these.'),
-    columns(
-      card,
-      compact([
-        wordsCard(
-          'What is listed',
-          h(
-            'p',
-            {},
-            `Pull requests from bots that asked for your review and that PRowlet last read in ${days}. Some may be merged or closed by now.`,
-          ),
-        ),
+        wordsCard('What the backlog is', h('p', {}, BACKLOG_INTRO)),
+        waitedCard(doc.rows, doc.total, now),
         byRepository(doc.rows, doc.total),
       ]),
     ),
-  ]
+  ])
 }

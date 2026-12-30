@@ -372,8 +372,11 @@ describe('Needs you', () => {
   it('says when rows were left out, and when the waiting list was cut', () => {
     const doc = needsDoc({ total: 450, truncated: true })
     const text = words(lists.needsYouView(doc, NOW))
-    assert.match(text, /Showing 4 of 450\./)
-    assert.match(text, /only the newest 1000 are looked at/)
+    assert.match(text, /These are the first 4 of 450\./)
+    assert.match(
+      text,
+      /Only the newest 1,000 that wait on you are read, so older ones are not here\./,
+    )
   })
 
   it('links each group to its own page', () => {
@@ -601,13 +604,20 @@ describe("a group's page", () => {
   it('says the group is empty when nothing is in it', () => {
     const view = lists.groupPageView(pageDoc({ total: 0, rows: [], repos: [] }), NOW)
     assert.match(words(view), /Nothing in this group right now\./)
-    assert.equal(flat(view).filter((n) => n.tag === 'aside').length, 0)
+    // the screen keeps its two columns, and there is nothing to preview
+    assert.deepEqual(
+      flat(view)
+        .filter((n) => n.tag === 'aside')
+        .map((n) => n.attrs['class']),
+      ['column-side'],
+    )
+    assert.equal(byClass(view, 'gcards').length, 0)
   })
 
   it('states its keys', () => {
     assert.match(
       words(lists.groupPageView(pageDoc(), NOW)),
-      /j and k .* Enter opens the selected pull request/,
+      /Press j and k, or the arrows, to move\. Enter opens the pull request\./,
     )
   })
 })
@@ -667,14 +677,14 @@ describe('the lists of the last 24 hours', () => {
     assert.equal(h1?.attrs['tabindex'], '-1')
     const tabs = byClass(view, 'ftab').map((t) => [t.attrs['href'], textOf(t)])
     assert.deepEqual(tabs, [
-      ['#/posted/approved', 'Approved27'],
       ['#/posted/comments', 'Commented38'],
+      ['#/posted/approved', 'Approved27'],
       ['#/posted/no-findings', 'No findings15'],
       ['#/posted/failed', 'Failed6'],
     ])
     assert.equal(byClass(view, 'ftab on').length, 0)
     assert.equal(flat(view).filter((n) => n.attrs['aria-current'] === 'page').length, 1)
-    assert.match(words(view), /PRowlet posted a Comment review on each of these\./)
+    assert.match(words(view), /Reviews PRowlet posted as comments in the last 24 hours\./)
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
@@ -733,27 +743,28 @@ describe('the lists of the last 24 hours', () => {
     )
   })
 
-  it('says nothing finished when the list is empty, and that older rows are not shown when it was cut', () => {
+  it('says what did not happen when the list is empty, and that these are the newest when it was cut', () => {
     const empty = lists.finishedView(finDoc([]), NOW, lists.newListsUi(null), route('failed'))
-    assert.match(words(empty), /Nothing finished in the last 24 hours\./)
+    assert.match(words(empty), /No review failed in the last 24 hours\./)
     const cut = lists.finishedView(
       finDoc([fin(1)], { total: 500, truncated: true }),
       NOW,
       lists.newListsUi(null),
       route('failed'),
     )
-    assert.match(words(cut), /Older entries are not shown\. Showing the newest 1 of 500\./)
+    assert.match(words(cut), /These are the newest 1 of 500\./)
     assert.doesNotMatch(
       words(lists.finishedView(finDoc([fin(1)]), NOW, lists.newListsUi(null), route('failed'))),
-      /Older entries/,
+      /These are the newest/,
     )
   })
 
-  it('shows what was kept from approval on Approved only, and only when something was', () => {
+  it('shows why pull requests were not approved on Approved only, and only when some were not', () => {
     const held = {
       count: 3,
       cut: false,
-      reasons: [{ sentence: 'Not approved because: a check failed.', count: 3 }],
+      reasonCount: 1,
+      reasons: [{ sentence: 'A check failed', count: 3, pulls: ['acme/api#3'] }],
     }
     const approved = lists.finishedView(
       finDoc([fin(1, { kind: 'approved' })], { held }),
@@ -761,28 +772,33 @@ describe('the lists of the last 24 hours', () => {
       lists.newListsUi(null),
       route('approved'),
     )
-    assert.match(words(approved), /Kept from approval.*3.*Not approved because: a check failed\./)
+    assert.match(words(approved), /Why not approved3 pull requestsA check failed3api #3and 2 more/)
+    assert.equal(
+      flat(approved).find((n) => n.attrs['data-key'] === 'held-0-acme/api#3')?.attrs['href'],
+      '#/pull/acme/api/3',
+    )
     const other = lists.finishedView(
       finDoc([fin(1)], { held }),
       NOW,
       lists.newListsUi(null),
       route('comments'),
     )
-    assert.doesNotMatch(words(other), /Kept from approval/)
+    assert.doesNotMatch(words(other), /Why not approved/)
     const none = lists.finishedView(
       finDoc([fin(1, { kind: 'approved' })], { held: { count: 0, cut: false, reasons: [] } }),
       NOW,
       lists.newListsUi(null),
       route('approved'),
     )
-    assert.doesNotMatch(words(none), /Kept from approval/)
+    assert.doesNotMatch(words(none), /Why not approved/)
   })
 
   it('says the held count covers the newest Comment reviews when they were cut', () => {
     const held = {
       count: 3,
       cut: true,
-      reasons: [{ sentence: 'Not approved because: x.', count: 3 }],
+      reasonCount: 1,
+      reasons: [{ sentence: 'X', count: 3, pulls: [] }],
     }
     const view = lists.finishedView(
       finDoc([fin(1, { kind: 'approved' })], { held }),
@@ -790,7 +806,7 @@ describe('the lists of the last 24 hours', () => {
       lists.newListsUi(null),
       route('approved'),
     )
-    assert.match(words(view), /among the newest Comment reviews/)
+    assert.match(words(view), /From the newest comments only\./)
   })
 
   it('leaves out the author column when no row of the list has an author', () => {
@@ -801,10 +817,17 @@ describe('the lists of the last 24 hours', () => {
   })
 
   it('leaves out columns the records cannot fill: nothing about what happened since', () => {
-    const text = words(
-      lists.finishedView(finDoc([fin(1)]), NOW, lists.newListsUi(null), route('comments')),
+    const [, , body] = lists.finishedView(
+      finDoc([fin(1)]),
+      NOW,
+      lists.newListsUi(null),
+      route('comments'),
     )
-    assert.doesNotMatch(text, /Since then|New commit|Merged|Taken back|comes next|later version/i)
+    // the table and the side cards: the strip above them always has its four figures
+    assert.doesNotMatch(
+      textOf(body ?? null),
+      /Since then|New commit|Merged|Taken back|comes next|later version/i,
+    )
   })
 })
 
@@ -1164,15 +1187,16 @@ describe('the reasons kept from approval', () => {
     )
   const reasons = (n: number) =>
     Array.from({ length: n }, (_, i) => ({
-      sentence: `Not approved because: reason ${i}.`,
+      sentence: `Reason ${i}`,
       count: 1,
+      pulls: [],
     }))
 
   it('says how many more reasons there are when the list was cut', () => {
     const text = words(
       approvedView({ count: 12, cut: false, reasonCount: 11, reasons: reasons(8) }),
     )
-    assert.match(text, /Kept from approval.*12/)
+    assert.match(text, /Why not approved12 pull requests/)
     assert.match(text, /and 3 more reasons/)
   })
 
@@ -1313,10 +1337,13 @@ describe('what happened since, on Changes asked and Approved', () => {
       fin(3, { since: null }),
     ]
     const view = lists.finishedView(finDoc(rows), NOW, lists.newListsUi(null), route('comments'))
-    assert.deepEqual(nowOf(view), ['merged', 'new commits since', '–'])
+    assert.deepEqual(nowOf(view), ['merged', 'new commits', '–'])
     const cells = byClass(view, 'now')
-    assert.match(String(cells[0]?.attrs['title']), /^As PRowlet last read it, /)
-    assert.match(String(cells[2]?.attrs['title']), /has not read this pull request/)
+    assert.match(String(cells[0]?.attrs['title']), /^When PRowlet last looked, /)
+    assert.match(
+      String(cells[2]?.attrs['title']),
+      /has not looked at this pull request again since\./,
+    )
     // three rows and the column heading
     assert.equal(byClass(view, 'c-now').length, 4)
     assert.deepEqual(render.unkeyedFocusables(view), [])
@@ -1343,8 +1370,8 @@ describe('what happened since, on Changes asked and Approved', () => {
       route('comments'),
     )
     const [cell] = byClass(view, 'now')
-    assert.match(String(cell?.attrs['title']), /own records/)
-    assert.deepEqual(nowOf(view), ['follow-up queued'])
+    assert.match(String(cell?.attrs['title']), /own record of its reviews/)
+    assert.deepEqual(nowOf(view), ['in line again'])
   })
 
   it('names the column for a screen reader on every cell', () => {
@@ -1371,7 +1398,16 @@ describe('what happened since, on Changes asked and Approved', () => {
     ]
     const rows = words.map((w, i) => fin(i + 1, { since: since(w) }))
     const view = lists.finishedView(finDoc(rows), NOW, lists.newListsUi(null), route('comments'))
-    assert.deepEqual(nowOf(view), words)
+    assert.deepEqual(nowOf(view), [
+      'new commits',
+      'in line again',
+      'reviewed again',
+      'approved since',
+      'merged',
+      'closed',
+      'taken back',
+      'still open',
+    ])
   })
 
   it('draws a word it does not know as text only, and a hostile one is never markup', () => {
@@ -1391,37 +1427,45 @@ describe('what happened since, on Changes asked and Approved', () => {
     assert.equal(byClass(view, 'c-now').length, 0)
   })
 
-  it('shows the Approved tiles from the document: standing, merged, withdrawn and the ones kept from approval', () => {
-    const doc = finDoc([fin(1, { kind: 'approved', since: since('merged') })], {
+  it('counts what became of each approval: one with new commits or not read again is still open', () => {
+    const words = ['merged', 'no change', 'new commits since', 'approval withdrawn', 'closed']
+    const rows = [
+      ...words.map((word, i) => fin(i + 1, { kind: 'approved', since: since(word) })),
+      fin(6, { kind: 'approved', since: null }),
+    ]
+    const doc = finDoc(rows, {
       name: 'approved',
-      tiles: { standing: 5, merged: 3, withdrawn: 1, standingAsOf: ago(2 * 60 * MIN) },
       held: { count: 7, cut: false, reasonCount: 0, reasons: [] },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
-    const tiles = byClass(view, 'kpi').map((n) => [textOf(n)])
-    assert.deepEqual(tiles, [
-      ['Standing5approval still stands, as of 2 h ago'],
-      ['Merged3merged since'],
-      ['Withdrawn1approval taken back'],
-      ['Kept7kept from approval'],
+    assert.deepEqual(byClass(view, 'strip-cell').map(textOf), [
+      'Still open3not seen merged or closed',
+      'Merged1since the approval',
+      'Taken back1by PRowlet',
+      'Not approved7got comments instead',
     ])
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
-  it('shows no tiles on a list without them, and Kept as 0 when the document names none held', () => {
+  it('keeps four figures over every list, and Not approved is 0 when the document names none held', () => {
     const none = lists.finishedView(
       finDoc([fin(1)]),
       NOW,
       lists.newListsUi(null),
       route('comments'),
     )
-    assert.equal(byClass(none, 'kpi').length, 0)
-    const doc = finDoc([], {
-      name: 'approved',
-      tiles: { standing: 0, merged: 0, withdrawn: 0, standingAsOf: null },
-    })
+    assert.deepEqual(byClass(none, 'strip-label').map(textOf), [
+      'Still open',
+      'Merged',
+      'Approved since',
+      'To fix first',
+    ])
+    const doc = finDoc([], { name: 'approved' })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('approved'))
-    assert.equal(textOf(byClass(view, 'kpi')[3] ?? null), 'Kept0kept from approval')
+    assert.equal(
+      textOf(byClass(view, 'strip-cell')[3] ?? null),
+      'Not approved0got comments instead',
+    )
   })
 })
 
@@ -1469,7 +1513,7 @@ describe('the Changes asked list', () => {
     assert.match(text, /Request taken back/)
     assert.match(text, /Requested changes: 1 blocker\./)
     assert.doesNotMatch(text, /Comment posted/)
-    assert.match(text, /PRowlet requested changes on each of these/)
+    assert.match(text, /Pull requests PRowlet asked changes on in the last 24 hours\./)
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
@@ -1499,5 +1543,213 @@ describe('the Changes asked list', () => {
       render.parseRoute('#/posted/comments'),
     )
     assert.doesNotMatch(words(view), /Changes asked/)
+  })
+})
+
+describe('the figures over a list', () => {
+  const cells = (view: Node[]): string[] => byClass(view, 'strip-cell').map(textOf)
+  const route = (list: string) => render.parseRoute(`#/posted/${list}`)
+  const finished = (list: string, rows: unknown[], over: Record<string, unknown> = {}) =>
+    lists.finishedView(finDoc(rows, over), NOW, lists.newListsUi(null), route(list))
+  const at = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
+  /** The same pull request, listed again by an older review of it. */
+  const older = (id: number, of: number, over: Record<string, unknown> = {}) =>
+    fin(id, { number: 200 + of, ...over })
+
+  it('counts what waits on Needs you, and dashes the longest wait when nothing does', () => {
+    assert.deepEqual(cells(lists.needsYouView(needsDoc(), NOW)), [
+      'Needs you4waiting now',
+      'Drafts ready3for you to post or drop',
+      'Your call1nothing was posted',
+      'Waiting longest4 hsince it was left to you',
+    ])
+    const none = needsDoc({ total: 0, drafts: 0, yourCall: 0, groups: [], repos: [], rows: [] })
+    assert.deepEqual(
+      cells(lists.needsYouView(none, NOW)).map((words) => words.slice(0, words.indexOf(' ') + 3)),
+      cells(lists.needsYouView(needsDoc(), NOW)).map((words) =>
+        words.slice(0, words.indexOf(' ') + 3),
+      ),
+      'the same four figures, in the same order',
+    )
+    assert.match(cells(lists.needsYouView(none, NOW))[0] ?? '', /^Needs you0/)
+    assert.match(cells(lists.needsYouView(none, NOW))[3] ?? '', /^Waiting longest–/)
+  })
+
+  it("counts a group's page, with rows and with none", () => {
+    assert.deepEqual(cells(lists.groupPageView(pageDoc(), NOW)), [
+      'In this group3waiting on you now',
+      'Repositories2with at least one',
+      'Authors1who asked for your review',
+      'Waiting longest3 hsince it was left to you',
+    ])
+    const none = lists.groupPageView(pageDoc({ total: 0, rows: [], repos: [] }), NOW)
+    assert.deepEqual(cells(none), [
+      'In this group0waiting on you now',
+      'Repositories0with at least one',
+      'Authors0who asked for your review',
+      'Waiting longest–since it was left to you',
+    ])
+  })
+
+  it("narrows a group's figures to the chosen repository, and marks an author count the page cut", () => {
+    const doc = pageDoc({
+      total: 80,
+      repos: [
+        { repo: 'acme/api', count: 60 },
+        { repo: 'acme/web', count: 20 },
+      ],
+    })
+    const all = cells(lists.groupPageView(doc, NOW))
+    assert.deepEqual(all.slice(0, 3), [
+      'In this group80waiting on you now',
+      'Repositories2with at least one',
+      'Authors1+who asked for your review',
+    ])
+    const chosen = lists.chooseChip(lists.newListsUi(null), 'repo:acme/web', doc)
+    assert.deepEqual(cells(lists.groupPageView(doc, NOW, chosen)).slice(0, 2), [
+      'In this group20waiting on you now',
+      'Repositories1with at least one',
+    ])
+  })
+
+  it('marks what it counts over a cut list with a plus', () => {
+    const rows = [fin(1, { since: at('merged') }), fin(2, { since: null })]
+    for (const list of ['comments', 'approved'])
+      assert.deepEqual(
+        byClass(finished(list, rows, { total: 400, truncated: true }), 'strip-value')
+          .slice(0, 2)
+          .map(textOf),
+        ['1+', '1+'],
+        list,
+      )
+  })
+
+  it("keeps the place of a group's rows and preview over a redraw, and names each reason's links apart", () => {
+    const split = byClass(lists.groupPageView(pageDoc(), NOW), 'split')[0]
+    assert.equal(split?.attrs['data-scroll'], 'split')
+    const reason = (sentence: string) => ({ sentence, count: 1, pulls: ['acme/api#3'] })
+    const held = { count: 1, cut: false, reasonCount: 2, reasons: [reason('One'), reason('Two')] }
+    const keys = byClass(finished('approved', [], { held }), 'held-pull').map(
+      (n) => n.attrs['data-key'],
+    )
+    assert.equal(keys.length, 2)
+    assert.equal(new Set(keys).size, 2)
+  })
+
+  it('counts each commented pull request once, by its newest review', () => {
+    const rows = [
+      fin(1, { since: at('merged') }),
+      // not looked at again since: open, and its major is still to fix
+      fin(2, { since: null, counts: { major: 1 } }),
+      fin(3, { since: at('approved after the fix') }),
+      fin(4, { since: at('closed') }),
+      fin(5, { since: at('no change'), counts: { minor: 3 } }),
+      older(6, 1, { since: at('no change') }),
+      older(7, 2, { since: null }),
+    ]
+    assert.deepEqual(cells(finished('comments', rows)), [
+      'Still open2not seen merged or closed',
+      'Merged1since the comments',
+      'Approved since1after a fix',
+      'To fix first1with a blocker or a major',
+    ])
+    assert.deepEqual(byClass(finished('comments', []), 'strip-value').map(textOf), [
+      '0',
+      '0',
+      '0',
+      '0',
+    ])
+  })
+
+  it('counts the requests for changes once per pull request, its findings too', () => {
+    const stands = { stands: true, label: 'Request stands', detail: 'x', head: 'a', at: ago(MIN) }
+    const back = { ...stands, stands: false, label: 'Request taken back' }
+    // not confirmed or not found on GitHub: neither stands nor was it taken back
+    const lost = { ...stands, stands: false, label: 'Request not found' }
+    const rows = [
+      fin(4, { request: lost, counts: { minor: 1 } }),
+      fin(1, { request: stands, counts: { blocker: 1 } }),
+      fin(2, { request: back, counts: { major: 2 }, since: at('merged') }),
+      older(3, 1, { request: stands, counts: { blocker: 1, major: 4 } }),
+    ]
+    assert.deepEqual(cells(finished('requested', rows)), [
+      'Still asked1the request stands',
+      'Merged1since the request',
+      'Taken back1by PRowlet',
+      'Serious findings3blockers and majors',
+    ])
+    assert.deepEqual(byClass(finished('requested', []), 'strip-value').map(textOf), [
+      '0',
+      '0',
+      '0',
+      '0',
+    ])
+  })
+
+  it('has Approved figures of zero when nothing was approved', () => {
+    const view = finished('approved', [])
+    assert.deepEqual(byClass(view, 'strip-value').map(textOf), ['0', '0', '0', '0'])
+  })
+
+  for (const list of ['no-findings', 'failed']) {
+    it(`counts the reviews, pull requests and cost of ${list}, a pull request reviewed twice once`, () => {
+      const rows = [fin(1, { costUsd: 1 }), older(2, 1, { costUsd: 0.5 })]
+      assert.deepEqual(cells(finished(list, rows)), [
+        'Reviews2in the last 24 hours',
+        'Pull requests1each counted once',
+        'Repositories1with at least one',
+        'Used$1.50at API prices, not a bill',
+      ])
+      assert.deepEqual(byClass(finished(list, []), 'strip-value').map(textOf), [
+        '0',
+        '0',
+        '0',
+        '$0.00',
+      ])
+    })
+  }
+
+  it('puts a plus on a cost that is only part of it, and says why', () => {
+    const used = (rows: unknown[], over: Record<string, unknown> = {}) => {
+      const cell = byClass(finished('failed', rows, over), 'strip-cell')[3] as Node
+      return [textOf(cell), cell.attrs['title'] ?? null]
+    }
+    const unreported = 'At least this much: Claude did not report the cost of every step.'
+    assert.deepEqual(used([fin(1, { costUsd: 1, costPartial: true })]), [
+      'Used$1.00+at API prices, not a bill',
+      unreported,
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: 1 }), fin(2, { costUsd: null })]), [
+      'Used$1.00+at API prices, not a bill',
+      unreported,
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: 1 })], { total: 300, truncated: true }), [
+      'Used$1.00+at API prices, not a bill',
+      'At least this much: only the listed reviews are counted.',
+    ])
+    assert.deepEqual(used([fin(1, { costUsd: null })]), ['Used–no cost was reported', null])
+    assert.deepEqual(used([fin(1, { costUsd: 1 })]), ['Used$1.00at API prices, not a bill', null])
+  })
+
+  it('shows a tab for a rare result only while it holds something or is on show', () => {
+    const tabs = (list: string, count: number) =>
+      byClass(
+        finished(list, [], {
+          outcomes: {
+            commented: 0,
+            approved: 0,
+            requested: count,
+            noFindings: count,
+            failed: count,
+          },
+        }),
+        'ftab',
+      ).map((t) => t.attrs['href'])
+    const steady = ['#/posted/comments', '#/posted/approved']
+    const rare = ['#/posted/requested', '#/posted/no-findings', '#/posted/failed']
+    assert.deepEqual(tabs('comments', 0), steady)
+    assert.deepEqual(tabs('comments', 1), [...steady, ...rare])
+    for (const list of ['requested', 'no-findings', 'failed'])
+      assert.deepEqual(tabs(list, 0), [...steady, `#/posted/${list}`], list)
   })
 })

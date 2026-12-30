@@ -10,6 +10,7 @@ const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 type Owl = {
   owlState: (inbox: unknown) => string
   OWL_STATES: Record<string, [string, string]>
+  owl: (state: string, options?: { size?: string }) => { attrs: Record<string, unknown> }
 }
 const load = async (): Promise<Owl> =>
   (await import(pathToFileURL(join(FOLDER, 'owl.js')).href)) as Owl
@@ -58,5 +59,14 @@ describe("the window's owl", () => {
     const { owlState, OWL_STATES } = await load()
     assert.equal(Object.keys(OWL_STATES).length, 10)
     assert.equal(owlState(null), 'unknown')
+  })
+
+  it('draws the quiet owl, with its eyes, for a name that is no state', async () => {
+    const { owl, OWL_STATES } = await load()
+    const drawn = (name: string): string => String(owl(name, { size: 'empty' }).attrs['class'])
+    for (const name of ['watching', 'constructor', 'toString', ''])
+      assert.match(drawn(name), / s-idle$/, name)
+    for (const name of [...Object.keys(OWL_STATES), 'unknown'])
+      assert.ok(drawn(name).endsWith(` s-${name}`), name)
   })
 })

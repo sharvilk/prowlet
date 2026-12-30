@@ -160,12 +160,14 @@ const FULL = ['needs', 'approved', 'problem']
  * without one the ring is empty, except where the state itself fills it.
  */
 export function owl(state, { size = 'corner', value = null } = {}) {
-  const shown = state === 'unknown' || !OWL_STATES[state] ? 'idle' : state
+  // a name that is no state draws the quiet owl: a class no style knows would leave it without eyes
+  const named = state === 'unknown' || Object.hasOwn(OWL_STATES, state) ? state : 'idle'
+  const shown = named === 'unknown' ? 'idle' : named
   const share = value ?? (FULL.includes(shown) ? 1 : 0)
   const lit = Math.round(Math.max(0, Math.min(1, share)) * TICKS)
   return h(
     'span',
-    { class: `owl-stage at-${SIZES[size] ? size : 'corner'} s-${state}`, 'aria-hidden': 'true' },
+    { class: `owl-stage at-${SIZES[size] ? size : 'corner'} s-${named}`, 'aria-hidden': 'true' },
     h('svg', { class: 'owl-ring', viewBox: '0 0 208 208', focusable: 'false' }, ring(lit)),
     h(
       'svg',

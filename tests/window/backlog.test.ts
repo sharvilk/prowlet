@@ -12,6 +12,8 @@ type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | str
 type Lists = {
   backlogView(doc: unknown, now: number, ui?: unknown): Node[]
   newListsUi(route: unknown): unknown
+  chooseChip(ui: unknown, value: unknown, doc: unknown): unknown
+  settleUi(ui: unknown, doc: unknown): unknown
 }
 type Render = {
   parseRoute(hash: string): Record<string, unknown>
@@ -100,20 +102,20 @@ describe('the Backlog list', () => {
     assert.match(first, /Pull 5/)
     assert.match(first, /Why: Open at the first start/)
     assert.match(first, /Author: sam/)
-    assert.match(first, /Waiting 5 h/)
+    assert.match(first, /Here for 5 h/)
     assert.match(textOf(rows[1] ?? null), /Found later, but already open before the first start/)
   })
 
-  it('words the Held back time in the page’s zone, not the computer’s', () => {
+  it('words the time a row entered the backlog in the page’s zone, not the computer’s', () => {
     const at = '2026-12-07T07:00:00.000Z'
     const held = (): string => {
       const time = flat(lists.backlogView(doc([row(1, { at })]), NOW)).find((n) => n.tag === 'time')
       return String(time?.attrs['title'])
     }
     assert.equal(render.setShownZone('Asia/Kolkata'), true)
-    assert.match(held(), /^Held back Dec 7, 2026, 12:30.PM$/)
+    assert.match(held(), /^In the backlog since Dec 7, 2026, 12:30.PM$/)
     assert.equal(render.setShownZone('America/Los_Angeles'), true)
-    assert.match(held(), /^Held back Dec 6, 2026, 11:00.PM$/)
+    assert.match(held(), /^In the backlog since Dec 6, 2026, 11:00.PM$/)
   })
 
   it('offers Review now in each row’s menu, as the existing review-again action, and no Dismiss', () => {
@@ -141,13 +143,13 @@ describe('the Backlog list', () => {
       attrs: {},
       children: lists.backlogView(doc([row(1)], { total: 250, truncated: true }), NOW),
     })
-    assert.match(cut, /Showing the oldest 1 of 250\./)
+    assert.match(cut, /These are the oldest 1 of 250\./)
     const empty = textOf({
       tag: 'x',
       attrs: {},
       children: lists.backlogView(doc([], { total: 0 }), NOW),
     })
-    assert.match(empty, /already waiting for your review when PRowlet first started/)
+    assert.match(empty, /open before PRowlet first started, so it did not start on them by itself/)
     assert.match(empty, /Nothing is in the backlog\./)
   })
 })
@@ -197,5 +199,43 @@ describe('Review now from the Backlog', () => {
       render.confirmView(plain as Record<string, unknown>, undefined, NOW).title,
       'Review again?',
     )
+  })
+})
+
+describe('the Backlog figures and filter', () => {
+  const cells = (view: Node[]): string[] => byClass(view, 'strip-cell').map(textOf)
+  const two = () =>
+    doc([row(5), row(2, { repo: 'acme/web', author: 'lee' }), row(3, { author: null })])
+
+  it('counts the backlog, its repositories, its authors and the longest it has been there', () => {
+    assert.deepEqual(cells(lists.backlogView(two(), NOW)), [
+      'In the backlog3not reviewed',
+      'Repositories2with at least one',
+      'Authors2who asked for your review',
+      'Here longest5 hin the backlog',
+    ])
+    assert.deepEqual(cells(lists.backlogView(doc([]), NOW)), [
+      'In the backlog0not reviewed',
+      'Repositories0with at least one',
+      'Authors0who asked for your review',
+      'Here longest–in the backlog',
+    ])
+  })
+
+  it('can be narrowed to one repository, and shows all again when its last row leaves', () => {
+    const chosen = lists.chooseChip(lists.newListsUi(null), 'repo:acme/web', two())
+    const rows = (of: unknown, ui: unknown) =>
+      byClass(lists.backlogView(of, NOW, ui), 'lrow').map(
+        (r) => textOf(r).match(/acme\/\w+#\d+/)?.[0],
+      )
+    assert.deepEqual(rows(two(), chosen), ['acme/web#202'])
+    assert.deepEqual(byClass(lists.backlogView(two(), NOW, chosen), 'chip').map(textOf), [
+      'All repositories3',
+      'api2',
+      'web1',
+    ])
+    const left = doc([row(5), row(3)])
+    const settled = lists.settleUi(chosen, left)
+    assert.deepEqual(rows(left, settled), ['acme/api#205', 'acme/api#203'])
   })
 })
