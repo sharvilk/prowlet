@@ -50,7 +50,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # no dev dependency needs an install script, so none of them gets to run one
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       # A released version's section of CHANGELOG.md must stay as it was at its tag. Only the tag commits are
       # fetched (depth 1), which is all the check reads.
       - name: Released changelog sections are unchanged

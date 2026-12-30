@@ -46,7 +46,8 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # no dev dependency needs an install script, so none of them gets to run one
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check
 
   again:

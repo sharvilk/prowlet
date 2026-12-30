@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Security
+
+- A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
+  that names the package alone.
+- A release runs lint, the tests and the build without the private scan's secret in their environment.
+- CI and releases install dependencies with their install scripts off.
+- A release counts a CI check on its commit only when GitHub Actions posted it.
+- A release is also stopped by a private key header, or a token of more kinds, in any file of the package.
+- A JPEG or PNG in the repository that carries metadata (Exif, XMP, IPTC, a comment, a text chunk) fails the leak scan,
+  which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
+- A package is no longer staged while git does not track one of the files it would be made from.
+
 ## [0.1.0-beta.30] - 2026-12-29
 
 ### Changed

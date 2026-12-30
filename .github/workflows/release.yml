@@ -18,7 +18,7 @@ name: Release
 #     |                         |
 #     +------------+------------+--> publish needs all three (ci-gate, release-gate, verify)
 #
-# `ci-gate` reads the check runs of the tagged commit and fails unless the latest run of each of the four CI checks
+# `ci-gate` reads the check runs of the tagged commit and fails unless the latest GitHub Actions run of each of the four CI checks
 # (Node 22 and 24 on Linux, macOS, the leak scan) succeeded: macOS is not a required check for a merge, so this is
 # where a release insists on it. When the macOS check is missing or was starved of a runner, start it on the tag
 # (`gh workflow run macos.yml --ref <tag>`) and, once it passed, re-run the failed release job. It uses no checkout and no dependency.
@@ -65,9 +65,10 @@ jobs:
         run: |
           # A cancelled run says nothing about the commit: macOS starts again when GitHub had no Mac free, and such a
           # run may end after one that passed. A failure still counts, and with cancelled runs alone the check is missing.
+          # Only GitHub Actions' own check runs count: any app with checks access can post one under the same name.
           gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" > "$RUNNER_TEMP/checks.json"
           for name in "build & test (node 22)" "build & test (node 24)" "build & test (macOS)" "leak scan (tracked files)"; do
-            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion != "cancelled")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
+            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .app.slug == "github-actions" and .status == "completed" and .conclusion != "cancelled")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
             if [ "$conclusion" != success ]; then
               echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit (macOS: gh workflow run macos.yml --ref <this tag>), then re-run this job"
               exit 1
@@ -114,7 +115,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
+      # no dev dependency needs an install script, so none of them gets to run one
+      - run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The repository the release must come from, from the committed identity file; the publish job runs nothing
       # from the repository, so it receives the value here.
@@ -141,12 +143,18 @@ jobs:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
         run: node scripts/leak-scan.mjs --require-needles
 
-      # `pnpm stage` runs the full check, builds .stage/ and runs the package gate on it with --require-needles, so
-      # an empty LEAK_SCAN_EXTRA secret fails here instead of skipping the private check.
-      - name: Check, stage and run the package gate
+      # The two halves of `pnpm stage`, so that lint, the tests and the build, with every dev dependency, run without
+      # the secret in their environment. They share this job's disk with the next step, so this narrows what a hostile
+      # dependency could reach and does not close it: that would take a job of its own.
+      - name: Run the full check
+        run: pnpm check
+
+      # Builds .stage/ from that build and runs the package gate on it with --require-needles, so an empty
+      # LEAK_SCAN_EXTRA secret fails here instead of skipping the private check.
+      - name: Stage and run the package gate
         env:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
-        run: pnpm stage
+        run: node scripts/stage-package.mjs --require-needles
 
       - name: Pack the staged folder, with the gate's own pack options
         id: pack
@@ -198,7 +206,9 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
 
-      - name: Check the tarball against the hash verify computed, and against its checksum file
+      # Nothing but the three files verify uploaded may be in this folder, and the checksum file names the tarball
+      # alone: this runs before any npm, which would read a stray .npmrc or package.json where it runs.
+      - name: Check the folder's files, and the tarball against verify's hash and its checksum file
         env:
           EXPECTED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}
         run: |
@@ -207,16 +217,19 @@ jobs:
             echo "::error::verify did not hand over a tarball hash"
             exit 1
           fi
+          tarball="prowlet-${GITHUB_REF_NAME#v}.tgz"
+          expected="$(printf '%s\n' NOTES.md SHA256SUMS "$tarball" | LC_ALL=C sort)"
+          present="$(ls -A | LC_ALL=C sort)"
+          odd="$(find . -mindepth 1 ! -type f)"
+          listed="$(sed -E 's/^[0-9a-f]{64}  //' SHA256SUMS)"
+          if [ "$present" != "$expected" ] || [ -n "$odd" ] || [ "$listed" != "$tarball" ]; then
+            echo "::error::the artifact is not exactly the tarball listed in SHA256SUMS"
+            exit 1
+          fi
           sha256sum --check --strict SHA256SUMS
           actual="$(sha256sum prowlet-*.tgz | cut -d ' ' -f 1)"
           if [ "$actual" != "$EXPECTED_SHA256" ]; then
             echo "::error::the tarball is not the one verify scanned (its hash differs from verify's output)"
-            exit 1
-          fi
-          listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
-          present="$(ls -A | grep -vxE 'SHA256SUMS|NOTES.md' | sort)"
-          if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
-            echo "::error::the artifact is not exactly the tarball listed in SHA256SUMS"
             exit 1
           fi
 

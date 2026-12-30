@@ -5,7 +5,16 @@
 // notices when an edit moves a step into the wrong job.
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -132,8 +141,14 @@ describe('ci.yml', () => {
     ] as const) {
       assert.match(text, /^ {4}timeout-minutes: \d+$/m, name)
       assert.match(text, /persist-credentials: false/, name)
-      assert.match(text, /pnpm install --frozen-lockfile/, name)
     }
+  })
+
+  it('installs with no lifecycle script, in every workflow that installs', () => {
+    const installs = [CI, MACOS, RELEASE].flatMap((text) =>
+      runScripts(code(text)).filter((line) => /\bpnpm (?:install|i)\b/.test(line)),
+    )
+    assert.deepEqual(installs, Array(3).fill('pnpm install --frozen-lockfile --ignore-scripts'))
   })
 
   it('runs the same gate everywhere: lint, format, typecheck, test, build (macOS runs pnpm check)', () => {
@@ -795,7 +810,7 @@ describe('release.yml', () => {
     }
     assert.match(
       gate,
-      /select\(\.name == \$n and \.status == "completed" and \.conclusion != "cancelled"\)\] \| sort_by\(\.completed_at\) \| last/,
+      /select\(\.name == \$n and \.app\.slug == "github-actions" and \.status == "completed" and \.conclusion != "cancelled"\)\] \| sort_by\(\.completed_at\) \| last/,
     )
     assert.match(gate, /if \[ "\$conclusion" != success \]; then/)
     for (const line of runScripts(code(gate))) assert.doesNotMatch(line, /\$\{\{/, line)
@@ -806,8 +821,19 @@ describe('release.yml', () => {
     const MAC = 'build & test (macOS)'
     const others = ['build & test (node 22)', 'build & test (node 24)', 'leak scan (tracked files)']
 
-    /** The gate's exit code and words when macOS ended as `mac` says, in that order. */
-    async function judged(mac: (string | null)[]) {
+    type CheckRun = { name: string; conclusion: string | null; app: { slug: string } }
+    // a real, recorded answer of GitHub for a commit of main, cut to the fields the gate reads and their neighbours
+    const REAL = (
+      JSON.parse(
+        readFileSync(join(ROOT, 'tests', 'fixtures', 'release', 'check-runs.json'), 'utf8'),
+      ) as { check_runs: CheckRun[] }
+    ).check_runs
+
+    /**
+     * The gate's exit code and words when macOS ended as `mac` says, in that order; `answer` replaces the whole list
+     * of check runs.
+     */
+    async function judged(mac: (string | null)[], answer?: unknown[]) {
       const dir = mkdtempSync(join(tmpdir(), 'prowlet-ci-gate-'))
       try {
         const run = (name: string, conclusion: string | null, minute: number) => ({
@@ -815,12 +841,13 @@ describe('release.yml', () => {
           status: conclusion === null ? 'in_progress' : 'completed',
           conclusion,
           completed_at: conclusion === null ? null : `2026-01-01T00:${10 + minute}:00Z`,
+          app: { slug: 'github-actions' },
         })
         const check_runs = [
           ...others.map((name) => run(name, 'success', 0)),
           ...mac.map((conclusion, at) => run(MAC, conclusion, at + 1)),
         ]
-        writeFileSync(join(dir, 'answer'), JSON.stringify({ check_runs }))
+        writeFileSync(join(dir, 'answer'), JSON.stringify({ check_runs: answer ?? check_runs }))
         writeFileSync(join(dir, 'gh'), '#!/bin/bash\ncat "$RUNNER_TEMP/answer"\n', { mode: 0o755 })
         const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
           cwd: dir,
@@ -846,6 +873,31 @@ describe('release.yml', () => {
         ['success', null],
       ])
         assert.equal((await judged(mac)).code, 0, String(mac))
+    })
+
+    it('passes the recorded answer, whose check runs all come from GitHub Actions', async () => {
+      const { code: exit, said } = await judged([], REAL)
+      assert.equal(exit, 0, said)
+      assert.equal(said.match(/: success$/gm)?.length, 4)
+    })
+
+    it('counts no check run of another app, whatever its name and however late it passed', async () => {
+      // made up: the same names, all passing, posted by an app that is not GitHub Actions
+      const forged = REAL.map((run) => ({
+        ...run,
+        conclusion: 'success',
+        completed_at: '2030-01-01T00:00:00Z',
+        app: { slug: 'some-other-app' },
+      }))
+      const alone = await judged([], forged)
+      assert.equal(alone.code, 1)
+      assert.match(alone.said, /is missing/)
+      const failed = REAL.map((run) =>
+        run.name === MAC && run.conclusion === 'success' ? { ...run, conclusion: 'failure' } : run,
+      )
+      const over = await judged([], [...failed, ...forged])
+      assert.equal(over.code, 1)
+      assert.match(over.said, /macOS\)\\?" is failure/)
     })
 
     it('refuses when macOS is missing, only cancelled, or failed last', async () => {
@@ -1062,12 +1114,18 @@ describe('release.yml', () => {
     const verify = job(RELEASE, 'verify')
     assert.match(verify, /\$GITHUB_REF_NAME" != "v\$version"/)
     assert.match(verify, /merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/)
-    assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile$/m)
+    assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile --ignore-scripts$/m)
     assert.match(verify, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
-    assert.match(
-      verify,
-      /run: pnpm stage$/m,
-      'pnpm stage passes --require-needles, so an empty secret fails closed',
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      scripts: { stage: string }
+    }
+    const check = verify.search(/^ {8}run: pnpm check$/m)
+    const staged = verify.search(/^ {8}run: node scripts\/stage-package\.mjs --require-needles$/m)
+    assert.ok(check > 0 && check < staged, 'the full check, then the staging gate')
+    assert.equal(
+      manifest.scripts.stage,
+      'pnpm check && node scripts/stage-package.mjs --require-needles',
+      'the two steps are what pnpm stage runs',
     )
     assert.match(
       verify,
@@ -1079,6 +1137,19 @@ describe('release.yml', () => {
     assert.match(verify, /node scripts\/changelog-section\.mjs "\$GITHUB_REF_NAME"/)
     assert.match(verify, /retention-days: 7/)
     assert.doesNotMatch(code(verify), /npm publish/)
+  })
+
+  it('gives the secret only to the three scripts that compare with it, each refusing to run without it', () => {
+    const steps = code(job(RELEASE, 'verify')).split(/^ {6}- /m)
+    const withSecret = steps.filter((step) => step.includes('secrets.LEAK_SCAN_EXTRA'))
+    assert.equal(withSecret.length, 3)
+    for (const step of withSecret) {
+      assert.match(
+        step,
+        /node scripts\/(leak-scan|stage-package|package-gate)\.mjs --require-needles/,
+      )
+      assert.doesNotMatch(step, /pnpm|npm /, 'no dev dependency runs with the secret')
+    }
   })
 
   it('hands the tarball hash to publish as a job output, and publish refuses a file that hashes otherwise', () => {
@@ -1101,6 +1172,102 @@ describe('release.yml', () => {
       RELEASE,
       /the job output is what ties the published file to the run that scanned it/,
     )
+  })
+
+  describe('the publish job checking the downloaded folder', () => {
+    const script = runScripts(job(RELEASE, 'publish').split('- uses: actions/setup-node')[0] ?? '')
+      .join('\n')
+      .replace(/^ {10}/gm, '')
+    const TARBALL = 'prowlet-1.2.3-beta.4.tgz'
+    const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+    const LINE = `${sha('tarball')}  ${TARBALL}\n`
+
+    /** The check's exit code and words on a folder as verify uploads it, changed by `change`. */
+    async function checked(change: (folder: string) => void = () => {}, expected = sha('tarball')) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-publish-check-'))
+      try {
+        const folder = join(dir, 'release')
+        mkdirSync(folder)
+        writeFileSync(join(folder, TARBALL), 'tarball')
+        writeFileSync(join(folder, 'SHA256SUMS'), LINE)
+        writeFileSync(join(folder, 'NOTES.md'), 'notes\n')
+        change(folder)
+        // an older macOS has no sha256sum; the runner of the publish job has
+        writeFileSync(
+          join(dir, 'sha256sum'),
+          '#!/bin/bash\nPATH="$REAL_PATH"\ncommand -v sha256sum >/dev/null && exec sha256sum "$@"\nexec shasum -a 256 "$@"\n',
+          { mode: 0o755 },
+        )
+        const real = process.env['PATH'] ?? ''
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${real}`,
+            REAL_PATH: real,
+            RUNNER_TEMP: dir,
+            GITHUB_REF_NAME: 'v1.2.3-beta.4',
+            EXPECTED_SHA256: expected,
+          },
+          timeoutMs: 20_000,
+        })
+        return { code: 'code' in result.exit ? result.exit.code : null, said: result.stdout }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('passes the folder verify uploads', async () => {
+      const { code: exit, said } = await checked()
+      assert.equal(exit, 0, said)
+    })
+
+    it('refuses any other file, a missing one, and a checksum file that lists anything else', async () => {
+      const add =
+        (name: string, text = 'x') =>
+        (folder: string) =>
+          writeFileSync(join(folder, name), text)
+      const cases: [string, (folder: string) => void][] = [
+        ['a stray file', add('extra.txt')],
+        ['a hidden file', add('.npmrc')],
+        ['a folder', (folder) => mkdirSync(join(folder, 'node_modules'))],
+        ['no notes', (folder) => rmSync(join(folder, 'NOTES.md'))],
+        [
+          'a second file listed and present',
+          (folder) => {
+            add('.npmrc')(folder)
+            add('SHA256SUMS', `${LINE}${sha('x')}  .npmrc\n`)(folder)
+          },
+        ],
+        ['the tarball listed twice', add('SHA256SUMS', LINE + LINE)],
+        ['another name listed', add('SHA256SUMS', `${sha('notes\n')}  NOTES.md\n`)],
+        [
+          'a tarball of another version',
+          (folder) => {
+            rmSync(join(folder, TARBALL))
+            add('prowlet-9.9.9.tgz', 'tarball')(folder)
+            add('SHA256SUMS', `${sha('tarball')}  prowlet-9.9.9.tgz\n`)(folder)
+          },
+        ],
+        [
+          'a link where the notes were',
+          (folder) => {
+            rmSync(join(folder, 'NOTES.md'))
+            symlinkSync(TARBALL, join(folder, 'NOTES.md'))
+          },
+        ],
+      ]
+      for (const [name, change] of cases) {
+        const { code: exit, said } = await checked(change)
+        assert.equal(exit, 1, name)
+        assert.match(said, /not exactly the tarball listed/, name)
+      }
+    })
+
+    it('refuses a tarball that does not hash to what verify computed', async () => {
+      const { code: exit, said } = await checked(undefined, sha('other'))
+      assert.equal(exit, 1)
+      assert.match(said, /not the one verify scanned/)
+    })
   })
 
   it('runs the package gate on the unpacked tarball in verify, with the needles required, before the artifact is uploaded', () => {

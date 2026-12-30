@@ -15,10 +15,13 @@
 //
 // The needles are LEAK_SCAN_EXTRA (a repository secret in CI), else the gitignored `.leak-needles` in the folder.
 // A symlink is scanned as its target text and its path, and one whose target is absolute or outside the folder is a
-// finding. Binary files (a NUL byte in the first 8000 bytes) and
-// untracked files are skipped. A file that cannot be read is a failure, and so is a folder with no files at all.
+// finding. The needles are not searched in binary files (a NUL byte in the first 8000 bytes), and untracked files are
+// skipped. A JPEG or PNG that carries anything besides its picture (Exif, XMP, IPTC, a comment, a text chunk) is a
+// finding, with or without needles: see picture-metadata.mjs. A file that cannot be read is a failure, and so is a
+// folder with no files at all.
 //
-// Exit 0 clean (or no needles and none required); 1 a finding or an unreadable file; 2 a usage error, required
+// Exit 0 clean (the needles not compared when there are none and none are required); 1 a finding or an unreadable
+// file; 2 a usage error, required
 // needles that are absent, or nothing to scan.
 
 import { execFileSync } from 'node:child_process'
@@ -27,6 +30,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 import { loadNeedles, needleMatcher } from './package-gate.mjs'
+import { PICTURE_ADVICE, pictureMetadata } from './picture-metadata.mjs'
 
 const SKIP_FOLDERS = new Set([
   '.git',
@@ -38,6 +42,20 @@ const SKIP_FOLDERS = new Set([
   '.scratch',
 ])
 const NEEDLE_FILE = '.leak-needles'
+/** How a WOFF2 font starts: the one binary kind besides the two pictures that may be in the tree. */
+const WOFF2 = 'wOF2'
+
+/** What is wrong with a binary file, whatever its name says: words of ours in its bytes, or a kind nothing here reads. */
+function binaryProblems(bytes, matcher) {
+  const readable =
+    pictureMetadata(bytes) !== null || bytes.subarray(0, WOFF2.length).toString('latin1') === WOFF2
+  return [
+    ...(readable ? [] : ['is a binary file of a kind this scan cannot read']),
+    ...(matcher('', bytes.toString('latin1')).lines.length > 0
+      ? ['holds a private needle in its bytes']
+      : []),
+  ]
+}
 
 /**
  * Why a symlink may not be in the tree, or null when it is fine: its target is an absolute path, or a relative one
@@ -80,19 +98,11 @@ function listFiles(folder) {
  */
 export function scanTree({ folder, env, requireNeedles }) {
   const needles = loadNeedles(env, folder)
-  if (needles.length === 0) {
-    if (requireNeedles) {
-      return {
-        code: 2,
-        lines: [
-          'leak-scan: no private needles configured: set LEAK_SCAN_EXTRA or create .leak-needles',
-        ],
-      }
-    }
+  if (needles.length === 0 && requireNeedles) {
     return {
-      code: 0,
+      code: 2,
       lines: [
-        '::notice::leak-scan: no private needles available (a fork or a bot pull request), nothing to compare with',
+        'leak-scan: no private needles configured: set LEAK_SCAN_EXTRA or create .leak-needles',
       ],
     }
   }
@@ -100,9 +110,11 @@ export function scanTree({ folder, env, requireNeedles }) {
   const lines = []
   let scanned = 0
   let hidden = 0
+  let dirtyPicture = false
   for (const path of listFiles(folder)) {
     const full = join(folder, path)
-    let text
+    let text = null
+    let problems = []
     try {
       if (lstatSync(full).isSymbolicLink()) {
         // A link is read as its target text. One that points at an absolute path or out of the tree is a finding:
@@ -117,16 +129,19 @@ export function scanTree({ folder, env, requireNeedles }) {
         text = readlinkSync(full)
       } else {
         const bytes = readFileSync(full)
-        if (bytes.subarray(0, 8000).includes(0)) continue
-        text = bytes.toString('utf8')
+        const metadata = pictureMetadata(bytes) ?? []
+        if (metadata.length > 0) dirtyPicture = true
+        problems = metadata.map((kind) => `holds ${kind}`)
+        if (!bytes.subarray(0, 8000).includes(0)) text = bytes.toString('utf8')
+        else problems.push(...binaryProblems(bytes, matcher))
       }
     } catch {
       // Never print the path here: it may be the thing that matches.
       lines.push('leak-scan: a tracked file could not be read')
       continue
     }
-    scanned += 1
-    const hits = matcher(path, text)
+    if (text !== null) scanned += 1
+    const hits = matcher(path, text ?? '')
     // A path that holds a needle is never printed, in this finding or in the line findings of the file.
     let shown = path
     if (hits.pathHits > 0) {
@@ -136,6 +151,16 @@ export function scanTree({ folder, env, requireNeedles }) {
     }
     for (const line of hits.lines)
       lines.push(`leak-scan: ${shown}:${line} matches a private needle`)
+    for (const problem of problems) lines.push(`leak-scan: ${shown} ${problem}`)
+  }
+  if (dirtyPicture) lines.push(`leak-scan: ${PICTURE_ADVICE}`)
+  if (needles.length === 0 && lines.length === 0) {
+    return {
+      code: 0,
+      lines: [
+        '::notice::leak-scan: no private needles available (a fork or a bot pull request), nothing to compare with',
+      ],
+    }
   }
   if (scanned === 0 && lines.length === 0) {
     return { code: 2, lines: ['leak-scan: no files to scan, so nothing was checked'] }
