@@ -59,6 +59,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A pull request that can no longer be read, with a request for changes of PRowlet's own on it, is looked at less and
+  less often (up to once an hour) instead of at every pass.
+
 - A pull request whose review the service keeps dying during (a crash, a forced kill) is no longer reviewed again at every
   start: after three in a row it is left as failed, and you are told. A restart or an upgrade in the middle of a review
   does not count.

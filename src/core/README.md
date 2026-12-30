@@ -4435,6 +4435,11 @@ the new head.
 | another head | nothing; the request stands | `moved` |
 | the pull request cannot be read | nothing; the request stands | `moved` |
 
+**A pull request that cannot be read** (deleted, access gone) cannot be decided on. Its live request is not due again
+for 5 minutes, then 10, 20, 40 and from then on an hour, so it does not take a place among the first requests of every
+pass; a read that works ends this. A fault that fails every read (the network, a rate limit, the sign-in) defers nothing.
+The wait is remembered by the running service only.
+
 **The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
 the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
 finished review's record replaces it. A death after the send therefore leaves both the row, which the pass reconciles,
