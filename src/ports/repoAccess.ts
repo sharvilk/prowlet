@@ -153,7 +153,8 @@ export function credentialArgs(
   const helper =
     `f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname ${GITHUB_HOST} --user=${account}) || exit 1; ` +
     `printf 'username=%s\\npassword=%s\\n' ${account} "$t"; }; f`
-  return ['-c', 'credential.helper=', '-c', `credential.helper=!${helper}`]
+  // named for one host: git asks nobody for a login to any other, wherever a redirect or a submodule leads
+  return ['-c', 'credential.helper=', '-c', `credential.https://${GITHUB_HOST}.helper=!${helper}`]
 }
 
 export type Git = {
@@ -319,6 +320,28 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
   }
 
+  /** The clones whose last clone or fetch left the store at its limit or over, so that it is said once. */
+  const passedLimit = new Set<string>()
+
+  /**
+   * One clone or fetch can take the store past its limit, so it is measured again after and said. Nothing that was
+   * fetched is taken away; the clone is tidied when its review ends, as after every review, and the next clone or
+   * fetch is refused while the store is at the limit.
+   */
+  const measureAfter = async (dir: string): Promise<void> => {
+    const limit = deps.maxClonesBytes
+    if (limit === null) return
+    const used = await folderBytes(deps.clonesDir).catch(() => null)
+    if (used === null) return
+    if (used < limit) passedLimit.delete(dir)
+    else if (!passedLimit.has(dir)) {
+      passedLimit.add(dir)
+      deps.warn?.(
+        `the clone store is now ${formatSize(used)}, at or over its size limit (${formatSize(limit)}): nothing more is cloned or fetched until it is under the limit`,
+      )
+    }
+  }
+
   const fetchInto: RepoAccess['fetchInto'] = async (dir, refspec, signal) => {
     // The size check that guards a first clone runs before every fetch too.
     if (deps.maxClonesBytes !== null) {
@@ -340,13 +363,15 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     const auth = await signIn()
     if ('refusal' in auth) return auth
     // the destination of `+from:into`; a refspec with none fetches by id and writes no ref
-    return inTurn(`${dir}\0${refspec.slice(refspec.indexOf(':') + 1)}`, () =>
-      git(dir, fetchArgs(refspec), {
+    return inTurn(`${dir}\0${refspec.slice(refspec.indexOf(':') + 1)}`, async () => {
+      const ran = await git(dir, fetchArgs(refspec), {
         ...(signal ? { signal } : {}),
         credential: auth.args,
         timeoutMs: deps.timeouts.gitNetworkMs,
-      }),
-    )
+      })
+      await measureAfter(dir)
+      return ran
+    })
   }
 
   /** What one `prepare` fetched into, so its `release` deletes exactly those refs. */
@@ -432,6 +457,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
     if (aborted || signal?.aborted) return cancelled
     if (!made) return refuse('the repository could not be cloned')
+    await measureAfter(dir)
     return null
   }
 

@@ -680,7 +680,7 @@ rest of your Claude settings file does:
 claude -p, one pass
   given       the prompt: the pass's instructions, the pull request's text and diff as untrusted data, and, for the
               trace, correctness and intent passes, the repository's own instruction files (prompts.ts puts them there)
-              --model (when set)   --effort (always)   --settings (the deny list)
+              --model (when set)   --effort (always)   --settings (the deny list, hooks off)
               CLAUDE_CODE_PROMPT_CACHE_TTL=5m
   not given   CLAUDE.md files, yours or managed    CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
               Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
@@ -842,7 +842,8 @@ turn, and `rest()` (below) wakes it in time for the check, also while the watch 
    ended by a stop ────────────────► nothing
 ```
 
-**Another account** (`seatLook.ts`). The service also looks at who is signed in, so a switch does not wait out the 15
+**Another account** (`seatLook.ts`; `rememberAccount`, which reads the same answer, runs before every review and question
+so that the account's address is taken out of what is written). The service also looks at who is signed in, so a switch does not wait out the 15
 minutes. The loop kicks the look at the top of every turn and never waits for it.
 
 ```text
@@ -999,6 +1000,14 @@ so a bad job ends `failed` after its attempts. From the third give-back in a row
 `bad-envelope`, `forbidden-tool`, `budget`, `bad-findings`, `bad-verdicts`, `bad-cross`), or the failure carries `spentUsd` above zero (the cost a failed envelope reported, which
 `parseResultObject` keeps, plus the passes before it, which the panel adds). So a job that keeps failing at a cost ends `failed` after about five runs (holds of 15, 30, 60 and 60 minutes)
 instead of being retried about every hour for ever, while a shared outage that costs nothing (signed out, the API down: `exit-code` or `engine-error` with no cost) fails no job however long it lasts, reviews staying held at the 60-minute cap and the queue intact.
+A review the breaker gives back is taken off the day's count only when its run cost nothing by this measure: one that used the seat stays counted against `daily_review_cap`.
+
+| A claimed review is sent back by | Its run cost something | The day's count |
+| --- | --- | --- |
+| a stop | either | taken back |
+| the breaker | no | taken back |
+| the breaker | yes | stays |
+
 A shared fault that does spend fails each waiting job after about five runs, each with a `failed` notice, and `prowlet review` puts one back. Known limits: a first pass that crashes after billed turns and leaves no result
 line counts nothing; a lens that times out while the API hangs counts although it cost little; a failure specific to one pull request that costs nothing (a refused checkout) is still retried every hold. A lone failing job never trips the breaker and ends `failed` by its own attempts (see the circuit breaker
 in [../README.md](../README.md)).
@@ -1644,7 +1653,7 @@ The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `sys
 one `result` line and end on it, a tool outside Read, Grep and Glob fails the pass as `forbidden-tool` (a person sees
 "Claude used a tool the review sandbox does not allow") only when the sandbox did not refuse it (a refused call is
 recorded and counted in `forbiddenRefused`), the `result` line is checked as the envelope always was, and one record per
-tool call is kept (file text is not; a Glob's pattern is, since a path can hide in it). `tripwire.ts` then checks every pass's calls (lenses, cross-examination, verifier), including the calls a failed pass made before it failed (`parseStream` attaches them to its failures, and the panel removes them again): a call that worked on a path outside the checkout fails the review as `outside-read` with a fixed detail, never retried; a refused one is counted on the pass record. `engineArgs.ts` gives every pass, and the clear check, one inline `--settings` argument whose `permissions.deny` lists `Read(...)` rules for their credential folders, the state folder and Claude's own folder (see `HOME_READ_DENY`). A malformed stream (a repeated tool call id, a result with no earlier call, a non-boolean `is_error`) fails as `not-json`. A usage limit in a stream is read only from the `result` line's text, `system`
+tool call is kept (file text is not; a Glob's pattern is, since a path can hide in it). `tripwire.ts` then checks every pass's calls (lenses, cross-examination, verifier), including the calls a failed pass made before it failed (`parseStream` attaches them to its failures, and the panel removes them again): a call that worked on a path outside the checkout fails the review as `outside-read` with a fixed detail, never retried; a refused one is counted on the pass record. `engineArgs.ts` gives every pass, and the clear check, one inline `--settings` argument whose `permissions.deny` lists `Read(...)` rules for their credential folders, the state folder and Claude's own folder (see `HOME_READ_DENY`). The same value carries `disableAllHooks: true`, so the owner's own hooks do not run with the pull request's checkout as their working folder. The documentation says that in any settings file but a managed one the key "disables project and local hooks, and in most cases user and plugin hooks", and that managed hooks keep running; `scripts/probes/hooks-off/` checks the installed `claude`. A hook of the owner's that guards reads is off with the others: the deny rules and the tripwire are PRowlet's own. A malformed stream (a repeated tool call id, a result with no earlier call, a non-boolean `is_error`) fails as `not-json`. A usage limit in a stream is read only from the `result` line's text, `system`
 lines and standard error, never from the model's text or tool results.
 `coverage.ts` turns the Read records, `parseDiff`'s hunks and the changed-file list into `PanelResult.coverage`: files
 and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and is always reported as unread (it holds an approval back, and never stops the review), found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). Both take the checkout as every spelling of its folder: the temp folder is reached through a link on macOS (`/var` is `/private/var`), and Claude Code reports each Read's path by the real folder, so the panel passes the linked root and the real root (`realRoot`, when it differs) and a path inside either counts as inside; a path outside both stays outside, and the `.` and `..` rules are the same for each. Passing only the linked root made every Read count as outside and every file look unread. The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the footer and the approval guard see (it is not stored in the history); the gate does not read it. Cross-examination and verifier Reads never count. The
@@ -2689,6 +2698,7 @@ rooted path, which no diff holds; the one rejection left is a folder glued to an
 
 ```text
  the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
+ `claude auth status`, before every review and question ─► useAccountEmail(address)
                                                              │
  model's answer ─► validateFindings ─► cleaners ─► redactSecrets, then redactHomePaths:
                                                              │  checkout path ─► repository path (not counted)
@@ -2709,6 +2719,7 @@ Every field a model wrote had that rule when it was read.
 
 | Kind (marker suffix) | Taken out | Example |
 | --- | --- | --- |
+| `account-email` | the e-mail address of the Claude account signed in, by value | `riley@example.com`, `Riley&#64;example%2Ecom` |
 | `home-path` | this Mac's home folder, by value; a home path of any computer, by shape | `coverage/Users/riley/x`, `/Users/morgan/x`, `~/x` |
 | `temp-path` | the temporary folder and, on macOS, the folder above it; any other `/var/folders/xx/yyyy` that no letter, digit or folder name stands right before; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
 | `state-path` | the state folder and `CLAUDE_CONFIG_DIR` | `x/Volumes/Work/prowlet/state.db` |
@@ -2734,6 +2745,21 @@ which is taken from any text. Any other name (`dev-server`, `atlas`,
 `riley-mbp`) is taken only as `user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server"
 stays. That a name holds the account's is no reason: accounts are called `dev`, `mac` or `max`, and a rule for it changed
 up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is the account `root`.
+
+**The account's address.** Claude Code can put the signed-in account's e-mail address into the model's context, and the
+prose cleaners remove links, not addresses, so it is a fact of this computer like any other. `claude auth status` is
+read before every review and every question (`rememberAccount` in `seatLook.ts`) and during a usage-limit wait, so a
+switched account is known before its first answer is cleaned. When `claude` does not answer (at most 12 seconds are
+given to it), the review goes on and it is asked once more right before anything is written. The `init` and `doctor`
+sign-in check names the address on the owner's own screen and does not register it there; `doctor --share` reads it first
+and takes it out by value, and every other address by its shape. It is held in memory only, the newest four (an account switched away from is still the owner's), and is never stored or logged. It is
+taken out in any letter case, with a `+tag`, after `GoogleDrive-` as macOS names a synced folder, also with `@` and the
+dots written as an entity, a percent sign or an escape of a string (`\\u0040`), in prose, evidence,
+suggestions and drawings alike, also where the pull request's own diff holds it: the owner's address is not repeated in
+a review because it stands in the code. Other people's addresses stay, also one that only contains the owner's
+(`xriley@example.com`, `riley@example.com.au`). Limit: an address spelled out in words (`riley (at) example`), or broken
+over two lines, is not recognised. Signed out, an API key, or an answer without an address: nothing
+changes. The address git is configured with is not read anywhere and so is not looked for.
 
 **Left alone:** the account name alone (`chown riley /app`, `/tmp/riley`, `"user":"riley"`), `/usr/local/bin`, `/tmp/x`,
 `/api/users/42`, `/Volumes/Installer`, `HOSTNAME=redis`, `-Users-tab`. `<temp>/prowlet-workspaces/run-x/tree/src/a.ts`
@@ -4411,6 +4437,22 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 | --- | --- |
 | the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
+
+**The head is read again right before the dismissal** (one more read per dismissal). The review or the pass judged one
+head; commits pushed since are ones nobody has looked at, so nothing is written for them, and the next pass decides on
+the new head.
+
+| Read again right before the write | Written | `clearRequest` answers |
+| --- | --- | --- |
+| the head the decision was made on | the dismissal | `cleared` |
+| another head | nothing; the request stands | `moved` |
+| the pull request cannot be read | nothing; the request stands | `moved` |
+
+**A pull request that cannot be read** (deleted, access gone) cannot be decided on. Its live request is not due again
+for 5 minutes, then 10, 20, 40 and from then on an hour, so it does not take a place among the first requests of every
+pass; a read that works ends this. A fault that fails every read (the network, a rate limit, the sign-in) defers nothing; an error of GitHub's
+on this one pull request does.
+The wait is remembered by the running service only.
 
 **The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
 the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
@@ -8079,6 +8121,12 @@ change. Such a finding is kept beside the others.
    nothing ─► "No such file at this commit: <path>"  (another case or look-alike letters included)
 ```
 
+In a posted or pasted text (a review's body, the text for the author) the path is said when the reviewed commit holds a
+file or folder of that name, when the diff does (it deletes the file), or when it is written as a file's name, with no
+space (`placeNamed`), as in a finding that says a file is missing. Any other is only the model's words, a sentence
+perhaps: the finding stays and reads "No such file at this commit", with no name. The owner's own
+views (`prowlet findings`, the terminal screen, the window) and the record keep the name.
+
 A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
 control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
 prefix or in another case is a mistake about that file and rejects the answer, and so is a path with a folder in it
@@ -9202,6 +9250,27 @@ join the two. An entry with a missing or malformed id is `unknown` and is never 
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
 
+**A head nothing has reported on yet.** A push starts its checks some seconds later, so in that gap a head where no check
+is required reads `none_required`. When the review step meets such a head, with no check run and no status at all, on a
+base branch whose newest commit has a check run or a status, and PRowlet first saw it less than three minutes ago
+(`NEW_HEAD_WAIT_MS`), it waits for the rest of the three minutes and reads everything once more. What that second read says
+is the answer, so nothing is posted that says a check is running when none is. The first sight is the earlier of the
+job's queueing and a pass's look (`headAgeOf`; GitHub gives no time of a push), and a first review
+waits longer than that before it starts (`first_review_wait_minutes`), so this is met only by a quick follow-up or where
+that setting is 0. A stop ends the wait. The pass that looks at held approvals does not wait.
+
+| The head has | First seen | The base branch's newest commit has | Then | Reads added |
+| --- | --- | --- | --- | --- |
+| nothing | under 3 minutes ago | a check run | waits, reads again | 1 and the second read |
+| nothing | under 3 minutes ago | a status only | waits, reads again | 2 and the second read |
+| nothing | under 3 minutes ago | unreadable | waits, reads again | 1 and the second read |
+| nothing | under 3 minutes ago | nothing | `none_required` | 2 |
+| nothing | 3 minutes ago or more | not read | `none_required` | 0 |
+| a run or a status | any | not read | by the order above | 0 |
+
+A repository that never has checks therefore never waits. Limit: where checks run only on pull requests, the base
+branch's commits show none, and nothing is waited for.
+
 A required context that is both a run and a status counts as running if either is. A list is complete when its items
 match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
 link that cannot be parsed. The `Link` header is read by its lower-case name, which the read port guarantees. The rules list is paged the same way (100 per page, up to 10 pages; longer is
@@ -9368,6 +9437,36 @@ do not show what survives a power loss.
 There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart or
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
+
+**A review the process keeps dying during.** A planned stop (Ctrl-C, `SIGTERM`, a restart or an upgrade) ends the
+review and puts its job back itself, so what a start finds `reviewing` is a process that was gone: a crash, a forced
+kill, a power cut. Without a bound, a pull request that brings the service down would be reviewed again at every start.
+The job keeps how many times in a row this happened, in `failure` (`interrupted:<n>`); a review that finishes or fails
+clears it, one the breaker gives back too, and a planned stop neither counts nor clears. The third makes the job `failed` with the reason `interrupted`,
+tells the owner and writes a history line: "PRowlet stopped unexpectedly three times in a row while reviewing it, so it
+gave up on it; run `prowlet review` to try again". A dry start neither counts nor gives anything up.
+
+With two or more reviews at once nothing says which of them ended the process, so every one under way counts that once.
+Then reviews run one at a time, a big one that stands aside included, while such a job waits or runs, for an hour at the
+most (`interruptedLately` in `scheduling.ts`): the others finish and are cleared, and only the one that ends the process
+again counts on.
+
+```text
+ 3 at once    #1 #2 #3 ──► process gone      #1: 1   #2: 1   #3: 1
+ one at a time   #1 ──► process gone         #1: 2
+                 #1 ──► process gone         #1: failed, the owner is told
+                 #2 ──► reviewed, #3 ──► reviewed, then 3 at once again
+```
+
+| One job's reviews ended, in turn | Job | Reason |
+| --- | --- | --- |
+| process gone | queued | `interrupted:1` |
+| gone, gone | queued | `interrupted:2` |
+| gone, gone, gone | failed | `interrupted` |
+| gone, gone, planned stop, gone | failed | `interrupted` |
+| gone, gone, failed with an error, gone | queued | `interrupted:1` |
+| gone, gone, given back by the breaker, gone | queued | `interrupted:1` |
+| gone, gone, finished, asked again, gone | queued | `interrupted:1` |
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
 the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job

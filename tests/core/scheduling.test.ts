@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { INTERRUPTED_ALONE_MS } from '../../src/core/history.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import { parseEnvelope } from '../../src/core/envelope.js'
 import type { Ran } from '../../src/core/ports.js'
@@ -148,6 +149,55 @@ describe('scheduling', () => {
       action: 'wait',
       until: null,
       reason: 'already-running',
+    })
+  })
+
+  describe('after a review whose end was the end of the process', () => {
+    const running = async (s: ReturnType<typeof setup>, besides?: number) =>
+      (await s.scheduling.nextAction(besides)).action
+
+    it('runs one at a time, so that only the one that ends the process again is counted on', async () => {
+      const s = setup({ reviewsAtOnce: 3 })
+      for (const n of [1, 2, 3, 4]) enqueue(n)
+      store.claimNext(NOON)
+      assert.equal(await running(s), 'run', 'control: there is place beside it')
+      store.claimNext(NOON)
+      assert.equal(store.releaseInterrupted(NOON), 2)
+      const first = store.claimNext(NOON)
+      assert.ok(first)
+      assert.equal(await running(s), 'wait', 'nothing beside one that was interrupted')
+      store.finish(first.id, 'done', NOON)
+      const second = store.claimNext(NOON)
+      assert.ok(second)
+      assert.equal(await running(s), 'wait')
+      store.finish(second.id, 'done', NOON)
+      store.claimNext(NOON)
+      assert.equal(await running(s), 'run', 'side by side again once both have ended')
+    })
+
+    it('does not start one beside a big review that stands aside', async () => {
+      const s = setup()
+      enqueue(1)
+      enqueue(2)
+      const big = store.claimNext(NOON)
+      assert.ok(big)
+      assert.equal(await running(s, big.id), 'run', 'control')
+      store.releaseInterrupted(NOON)
+      const again = store.claimNext(NOON)
+      assert.ok(again)
+      assert.equal(await running(s, again.id), 'wait')
+    })
+
+    it('holds the others to one place for an hour at the most', async () => {
+      const s = setup({ reviewsAtOnce: 2 })
+      for (const n of [1, 2]) enqueue(n)
+      store.claimNext(NOON)
+      store.releaseInterrupted(NOON)
+      store.claimNext(NOON)
+      s.clock.set(NOON + INTERRUPTED_ALONE_MS - 1)
+      assert.equal(await running(s), 'wait')
+      s.clock.set(NOON + INTERRUPTED_ALONE_MS)
+      assert.equal(await running(s), 'run')
     })
   })
 

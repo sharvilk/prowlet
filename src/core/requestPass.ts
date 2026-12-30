@@ -272,6 +272,7 @@ async function clear(
     },
     row,
     why,
+    pull.headSha,
   )
   switch (result.kind) {
     case 'cleared':
@@ -282,6 +283,7 @@ async function clear(
     case 'settled':
     case 'unreadable':
     case 'paused':
+    case 'moved': // the next pass reads the new head and decides again
       return 'done'
     case 'unsure':
       notice(env, row, pull, REQUEST_NOTICES.unsure, `request_unsure:${row.jobId}`)

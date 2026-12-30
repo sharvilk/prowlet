@@ -93,6 +93,10 @@ request is moved to another base branch, which changes what was reviewed.
 
 **Why.** A wrong approval is the worst thing it can do in your name.
 
+**Decided**, for the next release: a commit first seen less than three minutes ago, with no check reported on it yet, on
+a base branch that has checks, is looked at once more when those three minutes are over, since checks start a moment
+after a push. A repository with no checks does not wait.
+
 ### Asking for changes is off until you ask for it, and rests only on confirmed problems
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
@@ -108,6 +112,9 @@ read again for the new base, once, and that review decides.
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 
 **Settings:** `request_changes`, and a level for each kind of finding.
+
+**Decided**, for the next release: the pull request is read once more right before a request is taken back, and a commit
+pushed meanwhile is looked at first.
 
 ### A minor question does not end the wait for running checks
 
@@ -326,6 +333,15 @@ sentence is otherwise not searched for. A replacement costs the review no findin
 **Why.** PRowlet runs on your own machine and writes where other people read. A false alarm spoils a review, so a word
 that could be anybody's is left alone.
 
+**Decided**, for the next release: the e-mail address of the Claude account you are signed in with is taken out too,
+wherever it stands, also in quoted code. Claude Code can show a review that address.
+
+**Decided**, for the next release: a file a finding names that neither the commit nor the diff holds is not named in the
+review: the name is only the model's words.
+
+**Decided**, for the next release: a review runs without your Claude hooks, which would otherwise run your commands in
+the pull request's checkout. Hooks your organisation manages still run.
+
 ### Text in a pull request is data, not an order
 
 **Released in 0.1.0-beta.1.** Titles, descriptions, code and comments are data, and reviews run with read-only tools in a
@@ -397,6 +413,10 @@ by another job's success.
 A review waits when your Claude seat is at its limit and goes on by itself when it answers again. There is no spending cap on an
 ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
 `prowlet usage` shows what each review used.
+
+**Decided**, for the next release: a review the circuit breaker gives back stays on the daily count when it used your
+seat. A pull request whose review the service dies during three times in a row is left as failed, and you are told; a
+restart or an upgrade does not count.
 
 ### One review at a time, unless you ask for more
 

@@ -43,7 +43,7 @@ refused, so what it points at is never touched.
 `githubHttp({ tokens })` returns the read-only port. It sends `GET` to `https://api.github.com` with
 `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet`, and `If-None-Match` when given an ETag. There is no
 code path for another method. It returns the status, the headers (lower-case names) and the parsed JSON body, `null` for a 304 and `undefined` for a reply that is not JSON. A 401 makes the token source forget
-its token. A response over 8 MiB, or a failure to reach GitHub (within 30 seconds), is a typed error that never
+its token. A response is read as it arrives and given up as soon as it passes 8 MiB (the body is cancelled, so it is never held whole). Such a response, or a failure to reach GitHub (within 30 seconds), is a typed error that never
 contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Each request has its own controller: the caller's signal is chained into it (`core/forwardAbort.ts`) and the 30-second timer ends it, and both are given back when the request ends, on every path, so a signal that lives as long as the service holds no listener from past requests and no timer outlives its request. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
 
 ## githubWriter.ts: the review writer
@@ -836,7 +836,7 @@ would read as "nothing to do" and hide a caller's bug.
 
 `releaseInterrupted(now, dayOf, keep)` puts every job found `reviewing` back to `queued` in one transaction, except the ids in `keep` (jobs the start-up could not close after a possibly-posted approval; they stay `reviewing`, counted); given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
-(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Each job it takes counts one more interrupted review in a row (`failure`, `interrupted:<n>`, cleared by a review that finishes or fails); the third ends it `failed` (`interrupted`) instead, with the notification `gaveUp` gives, and it is not counted in what is returned. Both commands call
 `releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no watched
 approval (see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
 `reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
@@ -1424,6 +1424,14 @@ must still work (the objects are there) and `git read-tree -n`, a dry run that w
 fails the real `read-tree` but not the dry run. Both listings run with the 64 MiB list cap and are split on NUL
 without trimming; a listing that is cut, a timeout or a signal gives `checkout-failed`.
 
+### The state folder's rights (`stateFolderMode.ts`)
+
+`prowlet start` (not a dry run) makes the state folder `0700` when others can enter it, and says so once in the service
+log: "prowlet: other users could enter the state folder; it is now yours only (0700)". Only `<home>/.prowlet`, the
+folder PRowlet makes for itself, and only when this user owns it: a link, another user's folder, a `PROWLET_HOME`
+elsewhere and anything inside or outside the folder are left as they are (`prowlet doctor` still reports them). The
+folder is opened without following a link and changed through that handle.
+
 ### The clone store (`cloneStore.ts`)
 
 ```text
@@ -1452,7 +1460,9 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   The same measurement runs before every fetch into an existing clone: at or over the cap the fetch is refused with
   `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`
   (a store that cannot be measured gives `... could not be measured: not fetching; ...`), so a store grows past the cap by
-  one fetch at most; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). A tidy (below) keeps the
+  one fetch at most. The store is measured again after every clone and fetch: one that leaves it at the cap or over is
+  said once in the log; nothing fetched is taken away, and the clone is tidied when its review ends, as after every
+  review; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). A tidy (below) keeps the
   clone itself from growing, so the cap is about the number of repositories. The walk reads
   each folder's files in parallel but visits folders one after another and costs about 13 seconds per million files (a
   measured figure; there is no background measurer, so every `status`, every new clone and every fetch pays it). A folder or file that
@@ -1525,9 +1535,10 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
 
 ### Signing git in
 
-`git clone` and `git fetch` get `-c credential.helper= -c credential.helper=!<helper>` on their own command
-line (the helper is shown below), where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
-split on). The first, empty setting drops any helper the configuration names; the second asks GitHub CLI, which reads its own
+`git clone` and `git fetch` get `-c credential.helper= -c credential.https://github.com.helper=!<helper>` on their own
+command line (the helper is shown below), where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
+split on). The first, empty setting drops any helper the configuration names; the second is asked for `https://github.com` alone, so git
+gives the token to no other address, whatever a redirect or a submodule names, and asks GitHub CLI, which reads its own
 sign-in (`gh auth login`), for the pinned account. The token is never in an argument, a file, the remote address or git's environment: `GH_TOKEN`,
 `GITHUB_TOKEN` and `GH_ENTERPRISE_TOKEN` are not passed on, so a token that exists only in one of those variables does not
 reach git (run `gh auth login` instead). `GH_CONFIG_DIR` is passed on, since it says where `gh` keeps its sign-in.
@@ -1540,7 +1551,7 @@ The helper is not `gh auth git-credential` (measured with `gh` 2.106.1: that ans
 `GH_TOKEN` when set and otherwise the active account, so a `gh auth switch` would change which account clones as). It is
 
 ```text
-credential.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
+credential.https://github.com.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
 ```
 
 (with `XDG_CONFIG_HOME=<value> ` before `<gh>` when the owner has one): it answers only git's `get`, with the pinned

@@ -2,6 +2,7 @@
 // model that reads files in a checkout under the temporary folder, so it can quote what only this Mac says.
 //
 //   text ─► a file of a review checkout ─► its repository path (nothing is counted)
+//        ─► the Claude account's e-mail address, by value: any letter case, `@` and dots also as entity or percent
 //        ─► this computer's own facts, by value: folders, Claude's names for them, computer, volume, account
 //        ─► by shape, for facts of any computer (/var/folders/.., -Users-name-.., <Name>s-MacBook..)
 //        each hit becomes REDACTED-kind and is counted by kind, never by value
@@ -26,9 +27,23 @@ export type LocalFacts = {
   temps: readonly string[]
   /** PRowlet's state folder and config folder. */
   folders: readonly string[]
+  /** The e-mail addresses of the Claude accounts seen signed in; held in memory only. */
+  emails: readonly string[]
 }
 
-export const NO_FACTS: LocalFacts = { homes: [], user: '', hostName: '', temps: [], folders: [] }
+export const NO_FACTS: LocalFacts = {
+  homes: [],
+  user: '',
+  hostName: '',
+  temps: [],
+  folders: [],
+  emails: [],
+}
+
+/** How many accounts' addresses are remembered, the newest: an account switched away from is still the owner's. */
+const EMAILS_KEPT = 4
+
+const EMAIL = /^[^\s@<>"`]{1,64}@[^\s@<>"'`]{1,255}$/
 
 /** macOS keeps the temporary folder `T` beside others of the same account (`C`, `0`): the folder above them all. */
 const ownTemp = (path: string): string =>
@@ -44,6 +59,7 @@ export function factsOf(values: {
   realTemp?: string
   stateFolder?: string
   configFolder?: string
+  accountEmail?: string
 }): LocalFacts {
   const some = (...list: (string | undefined)[]): string[] => [
     ...new Set(list.filter((v): v is string => v !== undefined && v !== '')),
@@ -54,11 +70,13 @@ export function factsOf(values: {
     hostName: values.hostName ?? '',
     temps: some(values.temp, values.realTemp).map(ownTemp),
     folders: some(values.stateFolder, values.configFolder),
+    emails: some(values.accountEmail).filter((email) => EMAIL.test(email)),
   }
 }
 
 /** Every local kind starts no secret: these are the markers the owner is told as local details. */
 export const LOCAL_KINDS = [
+  'account-email',
   'home-path',
   'temp-path',
   'volume-path',
@@ -100,6 +118,34 @@ function spelledName(text: string): string {
     [...form].map(spelled).join(''),
   )
   return `(?:${forms.join('|')})`
+}
+
+// `@`, `.` and `'` as an entity, a percent sign or an escape of a string can write them.
+const EMAIL_MARKS: Readonly<Record<string, string>> = {
+  '@': String.raw`(?:\\{0,2}@|%40|&#0{0,4}64;|&#x0{0,4}40;|&commat;|\\u0040|\\x40)`,
+  '.': String.raw`(?:\\{0,2}\.|%2e|&#0{0,4}46;|&#x0{0,4}2e;|&period;|\\u002e|\\x2e)`,
+  "'": String.raw`(?:\\{0,2}'|’|%27|&#0{0,4}39;|&#x0{0,4}27;|&apos;|\\u0027|\\x27)`,
+}
+
+/**
+ * An address, in any letter case, also with a `+tag`, which reaches the same person. A longer address that only holds it
+ * (`x` before it, `.au` after it) is somebody else's and stays. An address spelled out in words (`riley (at) example`)
+ * is not looked for: there is no end of such spellings.
+ */
+function emailShapes(email: string): Shape[] {
+  const tag = String.raw`(?:(?:\+|%2b)[\w.+-]{1,64})?`
+  const write = (text: string): string =>
+    [...text].map((c) => EMAIL_MARKS[c] ?? spelled(c)).join('')
+  const written = [...new Set([email.normalize('NFC'), email.normalize('NFD')])]
+    .map((form) => {
+      const at = form.lastIndexOf('@')
+      return `${write(form.slice(0, at))}${tag}${write(form.slice(at))}`
+    })
+    .join('|')
+  // an escape before it ends in a letter or digit and is no part of an address; macOS names a synced folder after one
+  const before = String.raw`(?:(?<![A-Za-z0-9._+-])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=(?:GoogleDrive|OneDrive|Dropbox)-))`
+  const after = String.raw`(?![A-Za-z0-9-]|\.[A-Za-z0-9])`
+  return [shape('account-email', `${before}(?:${written})${after}`, 'gi')]
 }
 
 /**
@@ -232,6 +278,8 @@ function shapesFor(facts: LocalFacts): readonly Shape[] {
     const folders = (values: readonly string[], kind: LocalKind): Shape[] =>
       values.flatMap((value) => folderShapes(value, kind))
     list = [
+      // first: the address may hold the account's or the computer's name
+      ...facts.emails.flatMap(emailShapes),
       ...folders(facts.folders, 'state-path'),
       ...folders(facts.temps, 'temp-path'),
       ...folders(facts.homes, 'home-path'),
@@ -265,6 +313,12 @@ let current: LocalFacts = NO_FACTS
 /** Sets the facts of the computer PRowlet runs on; the shell calls it once, before anything is cleaned. */
 export function useThisComputer(facts: LocalFacts): void {
   current = facts
+}
+
+/** Adds the address of the account now signed in to `claude`; anything that is no address changes nothing. */
+export function useAccountEmail(email: unknown): void {
+  if (typeof email !== 'string' || !EMAIL.test(email) || current.emails.includes(email)) return
+  current = { ...current, emails: [...current.emails, email].slice(-EMAILS_KEPT) }
 }
 
 export const thisComputer = (): LocalFacts => current

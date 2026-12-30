@@ -13,7 +13,7 @@ import {
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
-import type { Ran } from '../../src/core/ports.js'
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { findViolations, isInstructionName, planSanitize } from '../../src/core/sanitize.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { maxPathBytes } from '../../src/core/checkout.js'
@@ -1204,5 +1204,62 @@ describe('workspace: a tree too large to check out', () => {
     const result = await ws.checkout(join(repo, '.git'), head, undefined, { only: ['f1', 'f2'] })
     assert.ok(result.ok, JSON.stringify(result))
     await ws.dispose(result.value.root)
+  })
+})
+
+describe('workspace: a name macOS cannot store', () => {
+  const unicodeOnly =
+    process.platform !== 'darwin' && 'only a volume that wants valid Unicode refuses'
+
+  /** A commit whose one file has exactly these bytes as its name, made without writing the file. */
+  const commitNamed = async (label: string, name: Buffer): Promise<[string, string]> => {
+    const repo = join(dir, label)
+    await mkdir(repo, { recursive: true })
+    await git(repo, 'init', '--quiet')
+    await writeFile(join(repo, 'seed.txt'), 'seed\n')
+    const blob = (await git(repo, 'hash-object', '-w', 'seed.txt')).trim()
+    // a tree object written from a file: a process's input is text, and these bytes are not
+    const raw = [Buffer.from('100644 '), name, Buffer.from([0]), Buffer.from(blob, 'hex')]
+    await writeFile(join(repo, 'tree.bin'), Buffer.concat(raw))
+    const tree = (await git(repo, 'hash-object', '-t', 'tree', '-w', 'tree.bin')).trim()
+    const who = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+    return [repo, (await git(repo, ...who, 'commit-tree', tree, '-m', label)).trim()]
+  }
+
+  for (const [label, name] of [
+    ['not-utf8', Buffer.from([0x62, 0xff, 0x2e, 0x74, 0x78, 0x74])],
+    ['unknown-code-point', Buffer.from('u\u{0378}.txt')],
+  ] as const) {
+    it(`a file name that is ${label} is unreadable-tree`, { skip: unicodeOnly }, async () => {
+      const [repo, commit] = await commitNamed(label, name)
+      const refused = await nodeWorkspace(nodeProcesses, env, join(dir, `${label}-temp`)).checkout(
+        join(repo, '.git'),
+        commit,
+      )
+      assert.ok(!refused.ok && refused.failure.kind === 'unreadable-tree', JSON.stringify(refused))
+    })
+  }
+
+  it('a failed write of a tree whose names it can store stays checkout-failed', async () => {
+    const [repo, commit] = await commitNamed('ordinary', Buffer.from('caf\u{e9}-\u{fffd}.txt'))
+    const full: ProcessPort = {
+      run: (file, args, options) =>
+        args.includes('checkout-index')
+          ? Promise.resolve({
+              exit: { code: 128, signal: null },
+              stdout: '',
+              stderr: 'fatal: no space left',
+              timedOut: false,
+              aborted: false,
+              killed: false,
+              truncated: false,
+            })
+          : nodeProcesses.run(file, args, options),
+    }
+    const failed = await nodeWorkspace(full, env, join(dir, 'ordinary-temp')).checkout(
+      join(repo, '.git'),
+      commit,
+    )
+    assert.ok(!failed.ok && failed.failure.kind === 'checkout-failed', JSON.stringify(failed))
   })
 })

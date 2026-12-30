@@ -2,8 +2,9 @@
 // sentence, the exit codes, the JSON shape, and that nothing secret is ever printed.
 
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 
+import { NO_FACTS, useThisComputer } from '../../src/core/localFacts.js'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1160,7 +1161,7 @@ describe('doctor: hooks, plugins and read rules in Claude settings', () => {
     assert.equal(by('settings.hooks').status, 'warn')
     assert.equal(
       by('settings.hooks').message,
-      "Your Claude settings define hooks (~/.claude/settings.json); a hook runs your own command with the review's checkout as its working folder.",
+      "Your Claude settings define hooks (~/.claude/settings.json); a review asks Claude to run without them, but hooks your organisation manages still run, with the review's checkout as their working folder.",
     )
     assert.equal(
       by('settings.plugins').message,
@@ -2014,6 +2015,19 @@ describe('doctor: a state database that cannot be used', () => {
 })
 
 describe('prowlet doctor --share', () => {
+  afterEach(() => useThisComputer(NO_FACTS))
+
+  it('takes out the whole of an address its shape does not show, and shows it on the owner’s own screen', async () => {
+    const email = "o'brien/team@example.com"
+    const m = await machine({
+      config: GOOD_CONFIG,
+      claudeStatus: ran(0, JSON.stringify({ loggedIn: true, email })),
+    })
+    assert.match((await m.doctor()).out, /brien/, 'control')
+    const { out } = await m.doctor('--share')
+    assert.doesNotMatch(out, /brien|example\.com/)
+  })
+
   it('names no account, repository, path, address or process id', async () => {
     const m = await machine({ config: GOOD_CONFIG, pid: 4242 })
     for (const args of [['--share'], ['--share', '--json']]) {

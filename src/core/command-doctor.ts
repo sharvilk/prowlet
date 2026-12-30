@@ -16,6 +16,7 @@
 import { CHOICES, runDoctor } from './doctor-checks.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { shareable } from './doctor-share.js'
+import { rememberAccount } from './seatLook.js'
 import type { Known } from './doctor-share.js'
 import type { DoctorStage } from './doctor-checks.js'
 import { OWN_CHECK_ID } from './doctor-own.js'
@@ -114,6 +115,8 @@ export async function doctorCommand(context: CommandContext): Promise<number> {
     // the menu bar owl is built on macOS only
     const stages = STAGES.filter((s) => s.id !== 'menubar' || ports.setup.platform === 'darwin')
     view.begin('Checking that PRowlet is well', stages)
+    // the address is then taken out by value too, whatever it looks like; on his own screen the owner sees it
+    if (share) await rememberAccount(ports, new AbortController().signal)
     const { store, failure } = await openIfThere(context)
     let results: CheckResult[]
     let known: Known

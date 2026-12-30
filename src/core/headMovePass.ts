@@ -126,6 +126,7 @@ export type HeadMovePassDeps = {
     | 'refuseChangeRequest'
     | 'markOwnDismissal'
     | 'deferChangeRequest'
+    | 'listStandingChangeRequests'
     | 'getPin'
     | 'getLatestReviewRecord'
     | 'listDismissals'
@@ -182,6 +183,8 @@ export type HeadMovePassDeps = {
     removed?: Set<string>
     /** When each pull request's timeline could last not be read, by `repo#number`. */
     timelineUnread?: Map<string, number>
+    /** The wait last set for each request whose pull request could not be read, by the request's job. */
+    requestUnread?: Map<number, number>
   }
 }
 
@@ -314,6 +317,31 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
 ])
 
 type Read = ({ ok: true } & PullWithText) | { ok: false; stopPass: boolean }
+
+/** The first wait before an unreadable pull request with a request of PRowlet's own is read again, and the longest. */
+export const UNREADABLE_REQUEST_FIRST_MS = 5 * 60_000
+export const UNREADABLE_REQUEST_MAX_MS = 60 * 60_000
+
+/**
+ * A live request whose pull request cannot be read (deleted, no access) is not due again for a while, twice as long
+ * each time up to an hour, so that it does not take a place among the first requests of every pass. Without the caller's
+ * memory the wait is always the first one.
+ */
+function deferUnreadable(deps: HeadMovePassDeps, row: StoredChangeRequest): void {
+  const memory = deps.memory
+  const before = memory?.requestUnread?.get(row.jobId)
+  const wait =
+    before === undefined
+      ? UNREADABLE_REQUEST_FIRST_MS
+      : Math.min(before * 2, UNREADABLE_REQUEST_MAX_MS)
+  deps.store.deferChangeRequest(row.jobId, deps.clock.now() + wait)
+  if (memory === undefined) return
+  const waits = (memory.requestUnread ??= new Map())
+  // only the requests still live are remembered
+  const live = new Set(deps.store.listStandingChangeRequests().map((r) => r.jobId))
+  for (const id of waits.keys()) if (!live.has(id)) waits.delete(id)
+  waits.set(row.jobId, wait)
+}
 
 async function read(http: GithubHttp, repo: string, number: number): Promise<Read> {
   try {
@@ -1122,6 +1150,10 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
           : null
       if (!got.ok || facts === null) {
         unread.push(`${repo}#${number}`)
+        // not a fault of every read: this one pull request cannot be read
+        if (requestRow !== undefined && !deps.dry && (got.ok || !got.stopPass)) {
+          deferUnreadable(deps, requestRow)
+        }
         if (!got.ok && got.stopPass) {
           // the rest would fail the same way: they are not checked either
           for (const rest of pulls.slice(at + 1)) unread.push(`${rest.repo}#${rest.number}`)
@@ -1129,6 +1161,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
         continue
       }
+      if (requestRow !== undefined) deps.memory?.requestUnread?.delete(requestRow.jobId)
       // A request for changes of PRowlet's own is decided before anything else on the pull request: a request that is
       // gone must not leave an approval waiting a pass longer.
       if (requestRow !== undefined && passDeps.approval !== undefined) {

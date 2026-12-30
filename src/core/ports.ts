@@ -246,6 +246,8 @@ export type AppPorts = {
    * truncated in place. Rejects when it cannot; a missing log is not a failure.
    */
   boundLog(): Promise<'missing' | 'within' | 'bounded'>
+  /** Makes the state folder its owner's only when others can enter it; true when it changed it. */
+  tightenStateFolder(): Promise<boolean>
   /** The machine's IANA time zone name. */
   systemTimeZone(): string
   /** Opens the state database. Rejects with an error named `StoreError` when it cannot be opened. */

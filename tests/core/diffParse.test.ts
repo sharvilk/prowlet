@@ -419,3 +419,62 @@ describe('parseDiff: modes, type changes and a hunk cut short', () => {
     assert.equal(parseDiff('').incomplete, false)
   })
 })
+
+describe('a file named more than once', () => {
+  let seed = 7
+  const next = (n: number): number => {
+    seed = (seed * 48271) % 2147483647
+    return seed % n
+  }
+  const section = (): string => {
+    const path = `src/f${next(12)}.ts`
+    const at = next(50) + 1
+    const kind = next(5)
+    const git = `diff --git a/${path} b/${path}\n`
+    if (kind === 0)
+      return `${git}deleted file mode 100644\n--- a/${path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n`
+    if (kind === 1)
+      return `${git}new file mode 120000\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+x\n`
+    if (kind === 2) return `${git}Binary files a/${path} and b/${path} differ\n`
+    if (kind === 3) return `${git}old mode 100644\nnew mode 100755\n`
+    return `${git}--- a/${path}\n+++ b/${path}\n@@ -${at} +${at} @@\n-a\n+b\n`
+  }
+
+  // the merge as it is stated, searching the whole list each time
+  const merged = (sections: readonly string[]): unknown[] => {
+    const files: ReturnType<typeof parseDiff>['files'] = []
+    for (const file of sections.flatMap((one) => parseDiff(one).files)) {
+      const same = files.find((known) => known.path === file.path)
+      if (same === undefined) {
+        files.push(file)
+        continue
+      }
+      same.hunks = [...same.hunks, ...file.hunks].sort((a, b) => a.start - b.start)
+      same.modes = [...same.modes, ...file.modes]
+      if (same.status === 'deleted') {
+        same.status = file.status
+        same.binary = file.binary
+        same.mode = file.mode
+        same.modeChanged = true
+      } else same.binary = same.binary || file.binary
+    }
+    return files
+  }
+
+  it('comes out as one file, field by field, on 500 random diffs', () => {
+    for (let i = 0; i < 500; i++) {
+      const sections = Array.from({ length: 1 + next(20) }, section)
+      assert.deepEqual(parseDiff(sections.join('')).files, merged(sections), sections.join(''))
+    }
+  })
+
+  it('takes no longer for each file in a large diff', () => {
+    const diff = Array.from(
+      { length: 30_000 },
+      (_, i) => `diff --git a/f${i} b/f${i}\n--- a/f${i}\n+++ b/f${i}\n@@ -1 +1 @@\n-a\n+b\n`,
+    ).join('')
+    const started = performance.now()
+    assert.equal(parseDiff(diff).files.length, 30_000)
+    assert.ok(performance.now() - started < 8_000, 'a search of the list for every file takes 20 s')
+  })
+})

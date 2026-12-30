@@ -54,6 +54,32 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The Approved list no longer calls a dismissed approval open after PRowlet approved the same commit again.
 - `prowlet review` queues an approved commit again once PRowlet's approval of it was dismissed, by GitHub or by you.
   Every approval gate runs again.
+- A diff with very many files is read much sooner.
+- The GitHub login PRowlet gives git for a clone or a fetch is offered to github.com alone.
+- A finding whose place is no file's name but a sentence no longer repeats it in the review or in the text for the
+  author: it says "No such file at this commit". `prowlet findings` and the window still show it.
+- A review asks Claude to run without your hooks (`disableAllHooks` in the settings it passes), which would otherwise
+  run your commands inside the pull request's checkout. Hooks your organisation manages still run.
+- An answer from GitHub that is too large is no longer read into memory whole before it is refused.
+- A `~/.prowlet` folder that other users of the Mac could enter is made yours only when the service starts, and the log
+  says so.
+- `prowlet init --webhook <url>` now says that the address shows in the process list, and how to give it without that.
+- The clone store is measured again after a clone or a fetch, so the log says it when one took the store past
+  `[clones] max_gib`.
+- A review that PRowlet puts back after repeated failures now counts towards the daily cap when it used your Claude seat.
+- A pull request that can no longer be read, with a request for changes of PRowlet's own on it, is looked at less and
+  less often (up to once an hour) instead of at every pass.
+- A pull request whose review the service keeps dying during (a crash, a forced kill) is no longer reviewed again at every
+  start: after three in a row it is left as failed, and you are told. A restart or an upgrade in the middle of a review
+  does not count. After such an end reviews run one at a time, so that no other pull request is blamed for it.
+- A commit that was just pushed, with no check reported on it yet, is no longer approved as needing none where the base
+  branch has checks: when PRowlet first saw it less than three minutes ago, it looks once more after them. Repositories
+  without checks are not delayed.
+- A request for changes is not taken back when a commit was pushed while PRowlet was deciding: the pull request is read
+  once more right before the dismissal, and the next pass looks at the new commit first.
+- The e-mail address of the Claude account you are signed in with is taken out of everything PRowlet posts, sends or
+  prints for sharing, in code and drawings as in prose, also with a `+tag` and where `@` or the dots are written as
+  entities, percent signs or escapes. Claude Code can show a review that address. Other people's addresses are left as they are.
 
 ## [0.1.0-beta.30] - 2026-12-29
 

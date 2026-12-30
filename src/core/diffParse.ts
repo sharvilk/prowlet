@@ -197,9 +197,10 @@ function finish(draft: Draft): DiffFile | null {
 }
 
 /** A file named twice in one diff is one file: its hunks are merged, so a line in either is inline. */
-function addFile(files: DiffFile[], file: DiffFile): void {
-  const same = files.find((known) => known.path === file.path)
+function addFile(files: DiffFile[], byPath: Map<string, DiffFile>, file: DiffFile): void {
+  const same = byPath.get(file.path)
   if (same === undefined) {
+    byPath.set(file.path, file)
     files.push(file)
     return
   }
@@ -217,12 +218,13 @@ function addFile(files: DiffFile[], file: DiffFile): void {
 export function parseDiff(diff: string): ParsedDiff {
   const lines = diff.replace(/\r\n/g, '\n').split('\n')
   const files: DiffFile[] = []
+  const byPath = new Map<string, DiffFile>()
   let incomplete = false
   let draft: Draft | null = null
   const close = () => {
     if (draft === null) return
     const file = finish(draft)
-    if (file !== null) addFile(files, file)
+    if (file !== null) addFile(files, byPath, file)
     draft = null
   }
 

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
-import { factsOf, useThisComputer, withoutLocalFacts, NO_FACTS } from '../../src/core/localFacts.js'
+import {
+  factsOf,
+  thisComputer,
+  useAccountEmail,
+  useThisComputer,
+  withoutLocalFacts,
+  NO_FACTS,
+} from '../../src/core/localFacts.js'
+import { cleanAnswerText } from '../../src/core/askAnswer.js'
+import { lookAt } from '../../src/core/lastLook.js'
+import { withoutLocal } from '../../src/core/notifyEvent.js'
+import { webhookPayload } from '../../src/core/webhookPayload.js'
 import type { LocalFacts } from '../../src/core/localFacts.js'
 import { shareable } from '../../src/core/doctor-share.js'
 import { LIMITS, validateFindings, scrubText } from '../../src/core/findings.js'
@@ -495,5 +506,153 @@ describe('the cleaner takes this computer out of every field', () => {
     const got = read({ diagram: 'a -> Rileys-MacBook-Pro', fix: 'Do not read USER=riley.' })
     assert.equal(got.diagram, 'a -> REDACTED-computer-name')
     assert.equal(got.fix, 'Do not read USER=REDACTED-user-name.')
+  })
+})
+
+describe("the Claude account's e-mail address", () => {
+  const OWNER = 'riley.stone@example.com'
+  const SPELLINGS = [
+    OWNER,
+    'Riley.Stone@Example.COM',
+    'riley.stone&#64;example.com',
+    'riley.stone&#x40;example&#46;com',
+    'riley&#x2E;stone&commat;example&period;com',
+    'riley.stone%40example.com',
+    'riley%2Estone%40example%2ecom',
+    'riley\\.stone\\@example\\.com',
+    'mailto%3Ariley.stone@example.com',
+    '\\u003criley.stone@example.com\\u003e',
+    'riley.stone\\u0040example.com',
+    'riley.stone\\x40example\\u002ecom',
+    'riley.stone+ci%40example.com',
+    'Riley.Stone+news.2026@example.com',
+    'GoogleDrive-riley.stone@example.com',
+  ]
+  const WITH = factsOf({ accountEmail: OWNER })
+  afterEach(() => useThisComputer(NO_FACTS))
+
+  const clean = (text: string): void => {
+    assert.ok(!/riley/i.test(text), text)
+    assert.ok(!/example(\.|&#46;|&period;|%2e)com/i.test(text), text)
+  }
+
+  it('is taken out however it is written, and counted as its own kind', () => {
+    for (const spelling of SPELLINGS) {
+      const done = withoutLocalFacts(`ask ${spelling}, then merge.`, WITH)
+      clean(done.text)
+      assert.equal(done.kinds['account-email'], 1, spelling)
+    }
+  })
+
+  it('knows an address with an apostrophe, however that is written', () => {
+    const with_ = factsOf({ accountEmail: "o'brien@example.com" })
+    for (const written of [
+      "o'brien@example.com",
+      'O’Brien@example.com',
+      'o&#39;brien@example.com',
+      'o\\u0027brien@example.com',
+      'o%27brien%40example.com',
+    ]) {
+      const { text } = withoutLocalFacts(`to ${written}.`, with_)
+      assert.equal(text, 'to REDACTED-account-email.', written)
+    }
+  })
+
+  it('leaves 500 ordinary texts with other addresses exactly as they are', () => {
+    const others = [
+      'dev@example.com',
+      'xriley.stone@example.com',
+      'a.riley.stone@example.com',
+      'riley.stone@example.com.au',
+      'riley.stone@example.community',
+      'riley.stone@other.org',
+      'riley@example.com',
+      'riley+stone@example.com',
+      'x-riley.stone@example.com',
+      'bot&#64;example.com',
+      'git@github.com:example/shop.git',
+    ]
+    const frames = [
+      (a: string) => `const to = '${a}'`,
+      (a: string) => `send(${a}) // see ${a}.`,
+      (a: string) => `{"email": "${a}"}`,
+      (a: string) => `Ask <${a}> about it`,
+      (a: string) => `SELECT * FROM users WHERE mail = "${a}";`,
+    ]
+    let n = 0
+    for (let i = 0; i < 500; i++) {
+      const text = `${i}: ${frames[i % frames.length]!(others[(i * 7 + (i >> 3)) % others.length]!)}`
+      assert.equal(withoutLocalFacts(text, WITH).text, text)
+      n++
+    }
+    assert.equal(n, 500)
+  })
+
+  it('changes nothing when there is no address: not signed in, an API key, an answer without one', () => {
+    for (const none of [undefined, '', 'not an address', 42]) {
+      useThisComputer(NO_FACTS)
+      useAccountEmail(none)
+      assert.deepEqual(thisComputer().emails, [])
+    }
+    assert.deepEqual(factsOf({ accountEmail: 'nobody' }).emails, [])
+  })
+
+  it('remembers the accounts switched away from, the newest four', () => {
+    useThisComputer(NO_FACTS)
+    for (const n of [1, 2, 3, 4, 5, 5]) useAccountEmail(`a${n}@example.com`)
+    assert.deepEqual(
+      thisComputer().emails,
+      [2, 3, 4, 5].map((n) => `a${n}@example.com`),
+    )
+  })
+
+  it('is in no field of a review, an answer, a written review, a notice, the webhook or a shared report', () => {
+    useThisComputer(NO_FACTS)
+    useAccountEmail(OWNER)
+    const planted = `${OWNER} and riley.stone&#64;example.com`
+    const diff = parseDiff(
+      'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n',
+    )
+    const review = validateFindings(
+      {
+        findings: [
+          {
+            id: 'F1',
+            path: 'a.ts',
+            line: 1,
+            severity: 'major',
+            category: 'correctness',
+            title: `Mail ${planted}`,
+            body: `Written to ${planted}.`,
+            evidence: `to = '${planted}' // %40 riley.stone%40example.com`,
+            suggestion: `to = '${planted}'`,
+            fix: `Stop mailing ${planted}.`,
+            diagram: `job -> ${planted}`,
+          },
+        ],
+        summary: `Mail ${planted}`,
+      },
+      diff,
+      { pass: 'reviewer', lens: 'tests' },
+    )
+    assert.ok(review.ok, review.ok ? '' : review.rejection.detail)
+    assert.equal(review.value.findings.length, 1)
+    clean(JSON.stringify(review))
+    assert.ok(JSON.stringify(review).includes('REDACTED-account-email'))
+
+    clean(JSON.stringify(cleanAnswerText(`It goes to ${planted}.`)))
+    clean(scrubText(`a reply for ${planted}`, 'prose')!.text)
+    clean(lookAt(`body ${planted}\n\n\`\`\`\n${planted}\n\`\`\``).text)
+
+    const event = {
+      kind: 'needs_you' as const,
+      repo: 'acme/shop',
+      number: 4,
+      title: `Fix ${planted}`,
+      summary: `held for ${planted}`,
+    }
+    clean(JSON.stringify(webhookPayload(event)))
+    clean(JSON.stringify(withoutLocal(event)))
+    clean(shareable(`Claude: signed in as ${planted}`, { account: null, repos: [] }))
   })
 })

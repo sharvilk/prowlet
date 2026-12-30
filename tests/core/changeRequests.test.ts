@@ -37,7 +37,7 @@ import type {
 import { REQUEST_WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
-import { OWNER, sha } from '../fixtures/github.js'
+import { OWNER, pullJson, sha } from '../fixtures/github.js'
 import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const HEAD = sha(0xa1)
@@ -799,11 +799,18 @@ describe('giving up on a row that never showed its review', () => {
 type Settled = { jobId: number; why: string }
 
 function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWriter>) => void) {
-  const gh = new FakeGithub().on('/repos/acme/api/pulls/3/reviews', () =>
-    reviews === 'fail'
-      ? json(500, { message: 'boom' })
-      : json(200, typeof reviews === 'function' ? (reviews as () => unknown)() : reviews),
-  )
+  const pull = { head: HEAD as string | 'fail' }
+  const gh = new FakeGithub()
+    .on('/repos/acme/api/pulls/3/reviews', () =>
+      reviews === 'fail'
+        ? json(500, { message: 'boom' })
+        : json(200, typeof reviews === 'function' ? (reviews as () => unknown)() : reviews),
+    )
+    .on('/repos/acme/api/pulls/3$', () =>
+      pull.head === 'fail'
+        ? json(500, { message: 'boom' })
+        : json(200, pullJson({ head: pull.head })),
+    )
   const w = fakeWriter()
   writerOver?.(w)
   const settled: Settled[] = []
@@ -812,6 +819,7 @@ function clearEnv(reviews: unknown, writerOver?: (w: ReturnType<typeof fakeWrite
   let builds = 0
   return {
     gh,
+    pull,
     w,
     settled,
     refused,
@@ -853,7 +861,7 @@ describe('taking a request back', () => {
       ['stopped', REQUEST_WITHDRAW_MESSAGES.request_stopped],
     ] as const) {
       const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
-      assert.deepEqual(await clearRequest(t.env as never, row(), why), { kind: 'cleared' })
+      assert.deepEqual(await clearRequest(t.env as never, row(), why, HEAD), { kind: 'cleared' })
       assert.deepEqual(
         t.w.dismissed(),
         [{ repo: 'acme/api', number: 3, reviewId: 100, message }],
@@ -873,7 +881,7 @@ describe('taking a request back', () => {
     t.env.store.markOwnDismissal = () => {
       throw new Error('the database cannot be written')
     }
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
       kind: 'failed',
       failure: 'internal',
       refused: false,
@@ -891,7 +899,7 @@ describe('taking a request back', () => {
     ]
     for (const [name, reviews] of cases) {
       const t = clearEnv(reviews)
-      assert.equal((await clearRequest(t.env as never, row(), 'fixed')).kind, 'unsure', name)
+      assert.equal((await clearRequest(t.env as never, row(), 'fixed', HEAD)).kind, 'unsure', name)
       assert.deepEqual(t.w.calls, [], name)
       assert.equal(t.builds(), 0, name)
       assert.deepEqual(t.settled, [], name)
@@ -903,7 +911,7 @@ describe('taking a request back', () => {
       apiReview(100, 'CHANGES_REQUESTED'),
       apiReview(105, 'CHANGES_REQUESTED', 'by hand'),
     ])
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
       kind: 'settled',
       why: 'superseded',
     })
@@ -914,12 +922,12 @@ describe('taking a request back', () => {
   it('a row with no review id, and a review already dismissed, write nothing', async () => {
     const none = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
     assert.equal(
-      (await clearRequest(none.env as never, row({ reviewId: null }), 'fixed')).kind,
+      (await clearRequest(none.env as never, row({ reviewId: null }), 'fixed', HEAD)).kind,
       'unsure',
     )
     assert.deepEqual(none.w.calls, [])
     const gone = clearEnv([apiReview(100, 'DISMISSED')])
-    assert.deepEqual(await clearRequest(gone.env as never, row(), 'stopped'), {
+    assert.deepEqual(await clearRequest(gone.env as never, row(), 'stopped', HEAD), {
       kind: 'settled',
       why: 'already_dismissed',
     })
@@ -928,7 +936,9 @@ describe('taking a request back', () => {
 
   it('reviews that cannot be read change nothing', async () => {
     const t = clearEnv('fail')
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), { kind: 'unreadable' })
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
+      kind: 'unreadable',
+    })
     assert.deepEqual([t.w.calls, t.settled, t.refused], [[], [], []])
   })
 
@@ -937,7 +947,7 @@ describe('taking a request back', () => {
       const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')], (w) => {
         w.writer.dismissReview = () => Promise.resolve({ ok: false, kind, message: 'no' })
       })
-      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
         kind: 'failed',
         failure: kind,
         refused: true,
@@ -954,7 +964,7 @@ describe('taking a request back', () => {
       const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')], (w) => {
         w.writer.dismissReview = () => Promise.resolve({ ok: false, kind, message: 'no' })
       })
-      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
         kind: 'failed',
         failure: kind,
         refused: false,
@@ -968,7 +978,7 @@ describe('taking a request back', () => {
       w.writer.dismissReview = () =>
         Promise.resolve({ ok: true, reviewId: 100, state: 'CHANGES_REQUESTED' })
     })
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
       kind: 'failed',
       failure: 'not_dismissed',
       refused: true,
@@ -985,7 +995,7 @@ describe('taking a request back', () => {
     ]) {
       const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
       t.env.pausedNow = pausedNow
-      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), { kind: 'paused' })
+      assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), { kind: 'paused' })
       assert.deepEqual([t.w.calls, t.settled, t.refused], [[], [], []])
     }
   })
@@ -999,7 +1009,7 @@ describe('taking a request back', () => {
           Promise.resolve({ ok: false, kind: 'rejected', message: 'already' })
       },
     )
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
       kind: 'settled',
       why: 'already_dismissed',
     })
@@ -1014,7 +1024,7 @@ describe('taking a request back', () => {
           Promise.resolve({ ok: false, kind: 'rejected', message: 'no' })
       },
     )
-    assert.equal((await clearRequest(t.env as never, row(), 'fixed')).kind, 'failed')
+    assert.equal((await clearRequest(t.env as never, row(), 'fixed', HEAD)).kind, 'failed')
     assert.deepEqual([t.refused, t.settled], [[7], []])
   })
 
@@ -1023,13 +1033,42 @@ describe('taking a request back', () => {
     t.env.writer = () => {
       throw new Error('stopped')
     }
-    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed'), {
+    assert.deepEqual(await clearRequest(t.env as never, row(), 'fixed', HEAD), {
       kind: 'failed',
       failure: 'refused_after_stop',
       refused: false,
     })
     assert.deepEqual([t.refused, t.settled], [[], []])
   })
+})
+
+// What the head says right before the dismissal, and what is then written.
+//
+// | read again      | written        | result |
+// | --------------- | -------------- | ------ |
+// | the same head   | the dismissal  | cleared |
+// | another head    | nothing        | moved  |
+// | cannot be read  | nothing        | moved  |
+describe('the head, read again right before a request is taken back', () => {
+  for (const [name, head, written] of [
+    ['the same head', HEAD, true],
+    ['another head', OTHER, false],
+    ['a head that cannot be read', 'fail', false],
+  ] as const) {
+    it(`${written ? 'dismisses' : 'writes nothing'} on ${name}`, async () => {
+      const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
+      t.pull.head = head
+      for (const why of ['fixed', 'owner_dismissed', 'stopped'] as const) {
+        assert.equal(
+          (await clearRequest(t.env as never, row(), why, HEAD)).kind,
+          written ? 'cleared' : 'moved',
+        )
+      }
+      assert.equal(t.w.dismissed().length, written ? 3 : 0)
+      assert.equal(t.settled.length, written ? 3 : 0)
+      assert.equal(t.marked.length, written ? 3 : 0)
+    })
+  }
 })
 
 describe('listing what still stands', () => {

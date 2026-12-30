@@ -199,3 +199,48 @@ describe('the GitHub HTTP port', () => {
     })
   })
 })
+
+describe('an answer past the size limit', () => {
+  /** A response that hands out a mebibyte of `x` at each read, without end. */
+  const endless = (): { res: Response; read: () => number; cancelled: () => boolean } => {
+    let read = 0
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          read++
+          controller.enqueue(new Uint8Array(1024 * 1024).fill(120))
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    return { res: new Response(body), read: () => read, cancelled: () => cancelled }
+  }
+
+  it('is given up once the limit is passed, and the connection is given back', async () => {
+    const big = endless()
+    const http = githubHttp({ tokens: tokens(), fetchImpl: recorder(() => big.res).fetchImpl })
+    await assert.rejects(http.get('/user'), /GitHub sent a response that is too large/)
+    assert.equal(big.read(), 9, 'eight mebibytes are allowed, and the next passes them')
+    assert.equal(big.cancelled(), true)
+  })
+
+  it('reads an ordinary answer whole, a character split between two chunks included', async () => {
+    const bytes = new TextEncoder().encode('{"name":"caf\u{e9}"}')
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 13))
+        controller.enqueue(bytes.slice(13))
+        controller.close()
+      },
+    })
+    const http = githubHttp({
+      tokens: tokens(),
+      fetchImpl: recorder(() => new Response(body)).fetchImpl,
+    })
+    assert.deepEqual((await http.get('/user')).body, { name: 'caf\u{e9}' })
+  })
+})

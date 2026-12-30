@@ -13,7 +13,7 @@ export type Known = { account: string | null; repos: readonly string[] }
 // A rooted path, `~/...` or `$HOME/...`. A slash after a word, dot, colon or dash is part of something else.
 const PATH = /(?<![\w.:/*-])(?:~|\$HOME)?(?:\/[^\s'"`<>()[\],;]+)+/g
 const PULL = /(?<![\w./-])[\w.-]+\/[\w.*-]+#\d+/g
-const AT_NAME = /(?<![\w.+-])(?:[\w.+-]+)?@[\w.-]+/g
+const AT_NAME = /(?<![\p{L}\p{N}_.+'’-])(?:[\p{L}\p{N}_.+'’-]+)?@[\p{L}\p{N}_.-]+/gu
 const PID = /\b(pid|process(?: id)?)([ :=]+)\d+/gi
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

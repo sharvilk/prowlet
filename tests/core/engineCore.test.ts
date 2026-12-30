@@ -67,7 +67,7 @@ describe('engine argument vector', () => {
         '--setting-sources',
         'user',
         '--settings',
-        '{"permissions":{"deny":["Read(~/.ssh/**)"]}}',
+        '{"permissions":{"deny":["Read(~/.ssh/**)"]},"disableAllHooks":true}',
         '--strict-mcp-config',
         '--mcp-config',
         '{"mcpServers":{}}',

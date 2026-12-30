@@ -1719,8 +1719,8 @@ describe('what a pass costs', () => {
     await headMovePass(gone.deps)
     assert.equal(
       gone.gh.paths().length,
-      3,
-      'taken back: the pull request, the look that it is still there, and the proof before the dismissal',
+      4,
+      'taken back: the pull request, the look that it is still there, the proof, and the head again before the dismissal',
     )
     assert.equal(reads(gone, 1), 2)
   })
@@ -1885,4 +1885,64 @@ describe('a request after the pull request was given another base branch', () =>
       assert.equal(rowOf(1)?.state, 'standing')
     })
   }
+})
+
+describe('a live request whose pull request cannot be read', () => {
+  const PULL = '/repos/acme/api/pulls/1$'
+  const reads = (r: Rig): number => r.gh.calls.filter((c) => c.path === PULL.slice(0, -1)).length
+
+  it('is read again after a wait that doubles up to an hour, and as ever once it reads', async () => {
+    const r = rig()
+    request(1)
+    r.deps.memory = { unread: '', dry: '', wait: '' }
+    r.gh.on(PULL, json(404, { message: 'Not Found' }))
+    for (const minutes of [5, 10, 20, 40, 60, 60]) {
+      const before = reads(r)
+      await headMovePass(r.deps)
+      assert.equal(reads(r), before + 1, `due after the wait before ${minutes} minutes`)
+      r.clock.set(r.clock.now() + minutes * 60_000 - 1)
+      await headMovePass(r.deps)
+      assert.equal(reads(r), before + 1, `not before ${minutes} minutes`)
+      r.clock.set(r.clock.now() + 1)
+    }
+    r.gh.on(PULL, json(200, pullJson({ number: 1, head: OLD, users: [OWNER] })))
+    await headMovePass(r.deps)
+    assert.equal(r.deps.memory.requestUnread?.size, 0)
+  })
+
+  it('forgets the waits of requests that are over, and a dry pass defers nothing', async () => {
+    const r = rig()
+    request(1)
+    request(2)
+    const memory: NonNullable<Rig['deps']['memory']> = { unread: '', dry: '', wait: '' }
+    r.deps.memory = memory
+    r.gh.on(PULL, json(404, { message: 'Not Found' }))
+    r.gh.on('/repos/acme/api/pulls/2$', json(404, { message: 'Not Found' }))
+    await headMovePass({ ...r.deps, dry: true })
+    await headMovePass({ ...r.deps, dry: true })
+    assert.equal(reads(r), 2, 'due again at once')
+    const waits = (): number[] => [...(memory.requestUnread?.keys() ?? [])]
+    assert.deepEqual(waits(), [])
+    await headMovePass(r.deps)
+    assert.equal(waits().length, 2)
+    const over = rowOf(2)
+    assert.ok(over)
+    store.settleChangeRequest(over.jobId, 'merged', r.clock.now())
+    r.clock.set(r.clock.now() + 5 * 60_000)
+    await headMovePass(r.deps)
+    assert.deepEqual(waits(), [rowOf(1)?.jobId])
+  })
+
+  it('is not deferred when every read would fail, and one that reads is read at every pass', async () => {
+    const r = rig()
+    request(1)
+    r.gh.on(PULL, json(401, { message: 'Bad credentials' }))
+    await headMovePass(r.deps)
+    await headMovePass(r.deps)
+    assert.equal(reads(r), 2)
+    r.gh.on(PULL, json(200, pullJson({ number: 1, head: OLD, users: [OWNER] })))
+    await headMovePass(r.deps)
+    await headMovePass(r.deps)
+    assert.ok(reads(r) >= 4)
+  })
 })

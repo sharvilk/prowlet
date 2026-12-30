@@ -87,6 +87,22 @@ export const APPROVAL_UNTOLD_REASON = 'approval:unrecorded-untold'
 /** The reason stored on a job that GitHub answered with a 5xx at claim, three attempts running. */
 export const SERVER_CLAIM_REASON = 'claim:server'
 
+/** How many times in a row a review may end with the process gone before its job is given up. */
+export const INTERRUPTED_GIVE_UP = 3
+
+/**
+ * The reason on a job whose review ended with the process gone: `interrupted:<times in a row>` while it waits in the
+ * queue, and `interrupted` once it is given up.
+ */
+export const INTERRUPTED_REASON = 'interrupted'
+
+/** How long after such an end reviews run one at a time, at the most. */
+export const INTERRUPTED_ALONE_MS = 60 * 60_000
+
+/** Whether the job's last review ended with the process gone, and it waits or runs again. */
+export const wasInterrupted = (failure: string | null): boolean =>
+  failure?.startsWith(`${INTERRUPTED_REASON}:`) === true
+
 /** The reason stored on a job that a review failed, for `failureSentence` to read back. */
 export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
@@ -139,6 +155,9 @@ function storedSentence(stored: string | null): string {
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
   if (stored === APPROVAL_UNRECORDED_REASON || stored === APPROVAL_UNTOLD_REASON) {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
+  }
+  if (stored === INTERRUPTED_REASON) {
+    return 'PRowlet stopped unexpectedly three times in a row while reviewing it, so it gave up on it; run `prowlet review` to try again'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
   const big = BIG_BUDGET_REASON.exec(stored)

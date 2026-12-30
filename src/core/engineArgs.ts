@@ -187,9 +187,13 @@ export function readDenyRules(input: {
   return rules
 }
 
-/** The one `--settings` value of a pass: nothing but the deny list. */
+/**
+ * The one `--settings` value of a pass: the deny list, and the owner's hooks turned off, which would otherwise run
+ * with the pull request's checkout as their working folder. A value on the command line outranks the user's settings;
+ * hooks an organisation manages keep running.
+ */
 export function settingsJson(readDeny: readonly string[]): string {
-  return JSON.stringify({ permissions: { deny: readDeny } })
+  return JSON.stringify({ permissions: { deny: readDeny }, disableAllHooks: true })
 }
 
 /**

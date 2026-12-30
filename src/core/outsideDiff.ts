@@ -30,6 +30,8 @@ export type OutsideDiff = {
   exists: boolean
   /** The name is a folder of that commit. */
   folder?: true
+  /** This diff deletes the file, so the name is one the diff holds. */
+  deleted?: true
 }
 
 /** What stands before the path of a finding outside the diff, wherever a person reads it. */
@@ -37,6 +39,23 @@ export function outsideLabel(outside: OutsideDiff): string {
   if (outside.exists) return 'Not in the changed files:'
   return outside.folder === true ? 'A folder, not a file:' : 'No such file at this commit:'
 }
+
+/** A name as files are named: letters, digits and the marks paths use, with no space. */
+const FILE_NAME = /^[\p{L}\p{N}_.@+~#=,()[\]/-]{1,300}$/u
+
+/**
+ * Whether the path may be said where others read it: the commit holds a file or folder of that name, or the diff does,
+ * or it is a file's name, as in a finding that says a file is missing. Any other is only the model's words, a
+ * sentence perhaps, and is left out.
+ */
+export const placeNamed = (path: string, outside: OutsideDiff): boolean =>
+  outside.exists ||
+  outside.folder === true ||
+  outside.deleted === true ||
+  (FILE_NAME.test(path) && isPlainPath(path))
+
+/** What a posted text says instead of a place whose name is left out. */
+export const NO_PLACE = 'No such file at this commit'
 
 /** Said beside a finding outside the diff: no review clears it on its own. */
 export const OUTSIDE_CLEARS =
@@ -61,9 +80,13 @@ export const unopenable = (finding: { outside?: OutsideDiff }): boolean =>
 /** A stored or copied mark read back; anything that is not plainly `exists: true` gets no link. */
 export function outsideOf(mark: unknown): { outside?: OutsideDiff } {
   if (mark === undefined || mark === null) return {}
-  const { exists, folder } = mark as Partial<OutsideDiff>
+  const { exists, folder, deleted } = mark as Partial<OutsideDiff>
   return {
-    outside: { exists: exists === true, ...(folder === true ? { folder } : {}) },
+    outside: {
+      exists: exists === true,
+      ...(folder === true ? { folder } : {}),
+      ...(deleted === true ? { deleted } : {}),
+    },
   }
 }
 
@@ -83,6 +106,7 @@ export function outsideMarkdown(
   repo: string,
   commit: string,
 ): string {
+  if (!placeNamed(finding.path, finding.outside)) return NO_PLACE
   const linked = finding.outside.exists === true && isPlainPath(finding.path)
   return `${outsideLabel(finding.outside)} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
 }
@@ -148,7 +172,11 @@ export function locate(
   }
   const exists = tree.has(name)
   const folder = !exists && [...tree].some((held) => held.startsWith(`${name}/`))
-  finding.outside = { exists, ...(folder ? { folder } : {}) }
+  finding.outside = {
+    exists,
+    ...(folder ? { folder } : {}),
+    ...(gone ? { deleted: true as const } : {}),
+  }
   finding.wasOutside = true
 }
 

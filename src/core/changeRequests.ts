@@ -28,7 +28,7 @@ import { liveDismissals } from './findingDismissals.js'
 import type { HeadMoveReview } from './headMoves.js'
 import { asciiLower, readMarker } from './marker.js'
 import type { PanelResult } from './panelResult.js'
-import { listReviews } from './publishFacts.js'
+import { listReviews, readLivePull } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import { WRITTEN_UP_TO_BETA_25 } from './reviewLines.js'
 import { REQUESTED_TITLE, titleLine } from './reviewText.js'
@@ -530,18 +530,22 @@ export type ClearResult =
   | { kind: 'paused' }
   /** The review is not provably PRowlet's own request: nothing was written. */
   | { kind: 'unsure'; reason: Extract<RequestProof, { kind: 'unsure' }>['reason'] }
+  /** The head is not the one this was decided on, or could not be read again right before the write: nothing was written. */
+  | { kind: 'moved' }
   /** The dismissal failed. `refused`: GitHub answered and refused it (the row is stuck); otherwise a fault that passes. */
   | { kind: 'failed'; failure: WriteFailureKind | 'not_dismissed'; refused: boolean }
 
 /**
  * Takes a request back: the viewer's reviews are read once and the row is proved against them; only a proven request is
  * dismissed, with the fixed message for `why`, and then the row is settled. A row with no id, or whose review is not
- * provably the request, writes nothing.
+ * provably the request, writes nothing. The pull request is read again right before the dismissal: a head other than
+ * `decidedOn`, the one the caller judged, means commits nobody has looked at, and nothing is written.
  */
 export async function clearRequest(
   env: ClearEnv,
   row: StoredChangeRequest,
   why: ClearWhy,
+  decidedOn: string,
 ): Promise<ClearResult> {
   const reviews = await listReviews(env.http, row.repo, row.number)
   if (reviews === null) return { kind: 'unreadable' }
@@ -557,6 +561,13 @@ export async function clearRequest(
   } catch {
     return { kind: 'failed', failure: 'refused_after_stop', refused: false }
   }
+  let head: string | undefined
+  try {
+    head = (await readLivePull(env.http, row.repo, row.number))?.headSha
+  } catch {
+    head = undefined
+  }
+  if (head === undefined || asciiLower(head) !== asciiLower(decidedOn)) return { kind: 'moved' }
   // the last thing before the write: a pause set while the reviews were read still stops the dismissal
   try {
     if (env.pausedNow()) return { kind: 'paused' }

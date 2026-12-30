@@ -19,7 +19,14 @@ import {
   unreadSentences,
 } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
-import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
+import {
+  OUTSIDE_CLEARS,
+  OUTSIDE_PLACE_CLEARS,
+  fileAddress,
+  outsideLabel,
+  NO_PLACE,
+  placeNamed,
+} from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
 import { fenceFor } from './prompts.js'
@@ -278,6 +285,8 @@ type Places = {
 /** A file and its lines, linked to them at the commit that was read when there is such a file there. */
 function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string {
   const { path, line, endLine, outside } = place
+  // words that are no file's name are not repeated as a place
+  if (outside !== undefined && !placeNamed(path, outside)) return NO_PLACE
   const end = line !== null && endLine !== null && endLine > line ? endLine : null
   const lines = line === null ? '' : `:${line}${end === null ? '' : `-${end}`}`
   const text = named(`${at.name(path)}${lines}`)

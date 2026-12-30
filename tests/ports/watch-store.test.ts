@@ -662,6 +662,88 @@ describe('the queue', () => {
     store.close()
   })
 
+  // How a review ended, three times running, and what its job is then.
+  //
+  // | ends of one job's review, in turn              | job    | reason        |
+  // | ---------------------------------------------- | ------ | ------------- |
+  // | gone                                           | queued | interrupted:1 |
+  // | gone, gone                                     | queued | interrupted:2 |
+  // | gone, gone, gone                               | failed | interrupted   |
+  // | gone, gone, stopped by a planned stop, gone    | failed | interrupted   |
+  // | gone, gone, failed with an error, gone         | queued | interrupted:1 |
+  // | gone, gone, finished, asked again, gone        | queued | interrupted:1 |
+  // | gone, gone, given back by the breaker, gone    | queued | interrupted:1 |
+  // | gone, gone, gone in a dry run, stopped         | queued | interrupted:2 |
+  it('gives a job up after three interrupted reviews in a row, which a planned stop neither counts nor ends', async () => {
+    type End = 'gone' | 'dry' | 'stop' | 'back' | 'error' | 'finished'
+    const cases: [End[], string, string | null][] = [
+      [['gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone'], 'queued', 'interrupted:2'],
+      [['gone', 'gone', 'gone'], 'failed', 'interrupted'],
+      [['gone', 'gone', 'stop', 'gone'], 'failed', 'interrupted'],
+      [['gone', 'gone', 'error', 'gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone', 'finished', 'gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone', 'back', 'gone'], 'queued', 'interrupted:1'],
+      [['gone', 'gone', 'dry', 'stop'], 'queued', 'interrupted:2'],
+      [['dry', 'dry', 'dry'], 'queued', null],
+    ]
+    for (const [ends, state, failure] of cases) {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+      const told: number[] = []
+      let at = 0
+      for (const end of ends) {
+        const claimed = store.claimNext(++at)
+        assert.ok(claimed, ends.join())
+        if (end === 'gone')
+          store.releaseInterrupted(++at, undefined, [], (given) => void told.push(given.id))
+        else if (end === 'dry') store.releaseInterrupted(++at, undefined, [], undefined, false)
+        else if (end === 'stop') store.abandonClaim(claimed.id, ++at, '2026-11-25')
+        else if (end === 'back') store.abandonClaim(claimed.id, ++at, '2026-11-25', true)
+        else if (end === 'error') store.releaseClaim(claimed.id, ++at, 'boom', 9)
+        else {
+          store.finish(claimed.id, 'done', ++at)
+          assert.equal(store.listJobs()[0]?.failure, null)
+          assert.equal(store.requestReview('acme/api', 1, ++at), 'again')
+        }
+      }
+      const [only] = store.listJobs()
+      assert.deepEqual([only?.state, only?.failure], [state, failure], ends.join())
+      assert.equal(told.length, state === 'failed' ? 1 : 0, ends.join())
+      if (state === 'failed') {
+        assert.equal(store.claimNext(++at), undefined, 'nothing claims it again by itself')
+        assert.equal(store.requestReview('acme/api', 1, ++at), 'queued')
+        store.claimNext(++at)
+        assert.equal(store.releaseInterrupted(at + 1), 1, 'asking again starts the count afresh')
+      }
+      store.close()
+    }
+  })
+
+  // What a claimed review leaves on the day's count when it goes back.
+  //
+  // | sent back by   | the run cost something | the day's count |
+  // | -------------- | ---------------------- | --------------- |
+  // | a stop         | either                 | taken back      |
+  // | the breaker    | no                     | taken back      |
+  // | the breaker    | yes                    | stays           |
+  it('keeps a review the breaker gives back on the day’s count when it used the seat', async () => {
+    const limit = (seatSpent: boolean) => ({ maxAttempts: 3, reason: 'engine', seatSpent })
+    for (const [rotate, spent, left] of [
+      [false, true, 0],
+      [true, false, 0],
+      [true, true, 1],
+    ] as const) {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+      const claimed = store.claimNext(1)!
+      store.addReviews('day', 1)
+      store.abandonClaim(claimed.id, 2, 'day', rotate, limit(spent))
+      assert.equal(store.reviewsOn('day'), left, `${rotate} ${spent}`)
+      store.close()
+    }
+  })
+
   it('takes the interrupted reviews back off the day they were counted on when given the day', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 1 }), job({ number: 1 }))

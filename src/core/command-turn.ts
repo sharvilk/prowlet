@@ -28,6 +28,7 @@ import type { NotedLens } from './lensLine.js'
 import { shapeSentence } from './bigPlan.js'
 import { REVIEW_STARTED } from './rowFigures.js'
 import { sameLogin } from './account.js'
+import { rememberAccount } from './seatLook.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
 import type { CommandContext } from './commands.js'
@@ -41,6 +42,7 @@ import {
   budgetReason,
   engineReason,
   failureSentence,
+  INTERRUPTED_REASON,
   shortSha,
   watchFailureDetail,
 } from './history.js'
@@ -53,6 +55,7 @@ import {
   budgetNotification,
   conditionNotification,
   failedNotification,
+  interruptedNotification,
   needsYouNotification,
   outsideReadNotification,
   promptTooLargeNotification,
@@ -64,7 +67,7 @@ import {
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
-import { readPrState } from './prStateReader.js'
+import { headAgeOf, readPrState } from './prStateReader.js'
 import {
   APPROVAL_RESTART_SUMMARY,
   REQUEST_RESTART_SUMMARY,
@@ -93,7 +96,7 @@ import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo, ownPullRequestsFor } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
+import type { FailureKind, HistoryEvent, QueuedJob, WatchFailure } from './watch-types.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from './command-common.js'
@@ -583,6 +586,7 @@ export function releaseInterruptedReviews(
   },
   /** Jobs whose `claude` run a killed service left may still be going: they stay as they are, so a second review never runs beside it. */
   held: readonly number[] = [],
+  dry = false,
 ): UnrecordedApproval[] {
   const { config, store, context } = state
   const now = context.ports.clock.now()
@@ -591,11 +595,27 @@ export function releaseInterruptedReviews(
   const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
   const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep, ...held]
+  const givenUp: QueuedJob[] = []
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
     stuck,
+    (job) => {
+      givenUp.push(job)
+      return interruptedNotification({ ...job, jobId: job.id }, now, false)
+    },
+    // a dry start tells the owner nothing, so it counts nothing and gives nothing up
+    !dry,
   )
+  for (const job of givenUp) {
+    logEvent(state, {
+      kind: 'review_failed',
+      repo: job.repo.toLowerCase(),
+      number: job.number,
+      headSha: job.headSha,
+      detail: `review failed, left to you: ${failureSentence(INTERRUPTED_REASON)}`,
+    })
+  }
   if (unconfirmed > 0) {
     logEvent(state, {
       kind: 'review_requeued',
@@ -1122,6 +1142,9 @@ export async function claimAndReview(
         : started,
   })
   const { standAside } = aside
+  // Claude Code can put the signed-in account's address into the model's context: it is read before every review, so
+  // the account in force is known to the cleaners.
+  const accountRead = await rememberAccount(context.ports, stop)
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   // never approved, so nothing of the approval path is prepared or paid for
@@ -1138,7 +1161,13 @@ export async function claimAndReview(
     http: publishHttp,
     sleep: (ms: number) => context.ports.sleeper.sleep(ms, stop),
     readState: (repo: string, number: number) =>
-      readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
+      readPrState(
+        publishHttp,
+        repo,
+        number,
+        (ms) => context.ports.sleeper.sleep(ms, stop),
+        headAgeOf(store, () => clock.now(), repo, number),
+      ),
     requests: {
       enabled: repoSettings.requestChanges,
       levels: repoSettings.requestLevels,
@@ -1333,6 +1362,8 @@ export async function claimAndReview(
       context.ports.approvalSwitchOverride,
     )
     const facts = decisionFacts()
+    // asked again when `claude` did not say who is signed in before the review: nothing is written before this
+    if (!accountRead) await rememberAccount(context.ports, stop)
     const step = await publishStep({
       job,
       panel: record.panel,
@@ -1447,6 +1478,7 @@ export async function claimAndReview(
                 },
                 row,
                 why,
+                job.headSha,
               )
         },
       },

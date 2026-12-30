@@ -13,7 +13,7 @@ import { findingsViewOf } from '../../src/core/findingDismissals.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { previewOf } from '../../src/core/listsView.js'
-import { MAX_OUTSIDE_DIFF, fileAddress } from '../../src/core/outsideDiff.js'
+import { MAX_OUTSIDE_DIFF, fileAddress, placeNamed } from '../../src/core/outsideDiff.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
@@ -339,6 +339,33 @@ describe('a whole review with a finding outside the diff', () => {
     )
     assert.match(posted.body, /No such file at this commit: `docs\/missing\.md`$/m)
     assert.doesNotMatch(posted.body, /blob\/[0-9a-f]+\/docs/)
+  })
+
+  it('names a place the commit or the diff holds whatever it is called, and any other only when it is a file’s name', () => {
+    const missing = { exists: false }
+    for (const [path, outside, named] of [
+      ['docs/my guide.md', { exists: true }, true],
+      ['docs/my guide.md', { exists: false, deleted: true }, true],
+      ['my docs', { exists: false, folder: true }, true],
+      ['docs/my guide.md', missing, false],
+      ['src/app/[id]/page.tsx', missing, true],
+      ['docs/größe.md', missing, true],
+      [`notes/ghp_${'Ab1'.repeat(12)}`, missing, false],
+      ['ask the team', missing, false],
+    ] as const) {
+      assert.equal(placeNamed(path, outside), named, JSON.stringify([path, outside]))
+    }
+  })
+
+  it('keeps the finding and leaves out a place that is only words', async () => {
+    const words = 'please email the team about this release'
+    const run = await review({ intent: [{ ...ABSENT, path: words }] })
+    const t = build({ publish: 'post', outcome: { panel: run.panel, diff: run.diff } })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('The new page is missing'), body)
+    assert.match(body, /: No such file at this commit$/m)
+    assert.ok(!body.includes(words), body)
   })
 
   it('is labelled in a draft too', async () => {
@@ -742,7 +769,7 @@ describe('how a finding outside the diff goes away', () => {
       const run = await review({ ...deleted, intent, followup, options: { earlier } })
       assert.deepEqual(
         run.panel.blocking.map((f) => [f.path, f.line, f.anchor, f.outside]),
-        [['docs/guide.md', null, 'general', { exists: false }]],
+        [['docs/guide.md', null, 'general', { exists: false, deleted: true }]],
       )
       const body = await posted(run)
       assert.match(body, /No such file at this commit: `docs\/guide\.md`$/m)

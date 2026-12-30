@@ -13,7 +13,7 @@
 // when it is shown; the sentences PRowlet writes itself are fixed.
 
 import { accountMismatchSentence } from './account.js'
-import { budgetReason, engineReason, failureSentence } from './history.js'
+import { budgetReason, engineReason, failureSentence, INTERRUPTED_REASON } from './history.js'
 import type { FailureKind as EngineFailureKind } from './engineTypes.js'
 import {
   DEFAULT_HEADLINE_STYLE,
@@ -128,6 +128,20 @@ export function failedNotification(
     ...forJob('failed', job),
     ...base(now),
     summary: failureSentence(engineReason(reason)),
+    dry,
+  }
+}
+
+/** A review given up after the process was gone too many times in a row during it. */
+export function interruptedNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('failed', job),
+    ...base(now),
+    summary: failureSentence(INTERRUPTED_REASON),
     dry,
   }
 }
