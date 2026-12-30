@@ -93,6 +93,9 @@ export const INIT_SYNOPSIS =
 /** Where a webhook address can come from without showing in the process's arguments. */
 export const WEBHOOK_ENV = 'PROWLET_WEBHOOK'
 
+const WEBHOOK_IN_ARGUMENTS =
+  'prowlet: a webhook address can be a secret, and `--webhook <url>` leaves it in the process list; `--webhook -` or PROWLET_WEBHOOK keeps it out'
+
 const REPOS_NEEDED =
   'prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*" (repository links and SSH remotes work too)'
 const REPOS_PULL_LINK = `prowlet: ${PULL_LINK_FOR_REPO_REFUSED}`
@@ -338,6 +341,8 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       return EXIT_USAGE
     }
     wantWebhook = checked.url
+    // a refused address has said why already; `--webhook ""` carries none
+    if (webhookFrom === '--webhook' && checked.url !== '') view.error(WEBHOOK_IN_ARGUMENTS)
   }
 
   const file = await app.readConfig()

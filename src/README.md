@@ -785,7 +785,8 @@ The webhook has three ways in, and the address is never echoed by any of them:
 - `--webhook -` reads the address as one line from standard input (`printf '%s\n' "$URL" | prowlet init --webhook - ...`).
 - The `PROWLET_WEBHOOK` environment variable, used when there is no `--webhook` flag (an empty value counts as not set).
 - `--webhook <url>` still works, but the address then sits in the process's arguments: anything that logs command lines
-  (process lists, audit tools) and the shell's history can see it. Prefer the other two. `--webhook ""` means none.
+  (process lists, audit tools) and the shell's history can see it. `init` says so in one line on standard error, without
+  repeating the address. Prefer the other two. `--webhook ""` means none.
 
 The flag wins over the variable. A bad address from any source is exit 2 naming the source (`--webhook`, `--webhook -`
 or `PROWLET_WEBHOOK`), never the address; standard input that ends with no line is exit 2. At a terminal with none of them, and only for a new config, it asks

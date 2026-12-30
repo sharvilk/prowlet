@@ -9,12 +9,16 @@ import { CONFIG, HOOK, LOG, PLIST, TOKEN, UNIT, ran, rig } from '../setup-rig.js
 
 const FLAGS = ['init', '--yes', '--repos', 'Octo/App,octo/*']
 
+const IN_ARGUMENTS =
+  'prowlet: a webhook address can be a secret, and `--webhook <url>` leaves it in the process list; `--webhook -` or PROWLET_WEBHOOK keeps it out\n'
+
 describe('init: configured and running', () => {
   it('writes the config (0600), loads the LaunchAgent, sees the first pass and exits 0', async () => {
     const r = await rig({ passOnSleep: 2 })
     const { code, out, err } = await r.prowlet(...FLAGS, '--webhook', HOOK)
     assert.equal(code, 0, err)
-    assert.equal(err, '')
+    // one line, which never repeats the address
+    assert.equal(err, IN_ARGUMENTS)
     assert.deepEqual(r.files.files.get(CONFIG)?.mode, 0o600)
     const text = r.files.files.get(CONFIG)?.text ?? ''
     assert.equal(
@@ -320,6 +324,7 @@ describe('init: the webhook without the address in the arguments', () => {
     assert.ok(r.files.files.get(CONFIG)?.text.includes(`webhook = "${HOOK}"`))
     assert.ok(!out.includes('SECRETPATH') && !err.includes('SECRETPATH'))
     assert.ok(!r.calls.some((c) => c.includes('SECRETPATH')))
+    assert.equal(err, '', 'nothing to say: the address is not in the arguments')
   })
 
   it('PROWLET_WEBHOOK is used when no flag is given, and the flag wins over it', async () => {

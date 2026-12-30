@@ -59,6 +59,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- `prowlet init --webhook <url>` now says that the address shows in the process list, and how to give it without that.
+
 - The clone store is measured again after a clone or a fetch, so the log says it when one took the store past
   `[clones] max_gib`.
 
