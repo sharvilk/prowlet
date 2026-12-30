@@ -1139,7 +1139,9 @@ function schedule() {
 
 async function navigate() {
   closeOverlays()
-  if (drawnHash !== null) scrolls.leave(drawnHash, screen.scrollTop)
+  const leftOnAsk = tab === 'ask' && last?.route.name === 'pull' && last.hash === drawnHash
+  // Back to a pull request opens its Review tab, so a place on its Ask tab is not one to return to
+  if (drawnHash !== null) scrolls.leave(drawnHash, leftOnAsk ? 0 : screen.scrollTop)
   drawnHash = null
   held = null
   // only Back and Forward bring a screen back where it was left; a click opens it at the top
