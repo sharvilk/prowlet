@@ -410,10 +410,6 @@ decided by code, from counted facts and your settings.
 
 **Why.** A rule in code can be read, tested and trusted to hold every time.
 
-**Not released yet.** A guess about what another program will make of a file is asked as a question, not stated as a
-confirmed problem, unless the repository shows what that program did. **Why.** The file proves what it says, not how a
-validator, a service or a library will treat it.
-
 ### Secrets and home folders never leave in a review
 
 Before anything is posted, text that looks like a secret or a path in a home folder is replaced by a marker, and you are

@@ -43,8 +43,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   merging. A standing request is taken back for such a problem when a later review says it can follow.
 - When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and
   tells you it is your call. The finding is posted and holds the approval as before.
-- A guess about what another tool, service or library will do with a file is put as a question, not as a confirmed
-  problem, unless the repository shows the result.
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
   first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
   "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as

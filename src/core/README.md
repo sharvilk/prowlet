@@ -2564,12 +2564,6 @@ no lowered finding holds (`lowered` above zero where `lowered_holds_approval` is
 of those minors (findings and questions) was answered "no" to "must this be fixed before merging?"
 (`minorsCleared` equals their number; a verdict stored without the count clears none).
 
-**What a finding rests on.** The verifier says `rests_on` for each finding, and code turns a confirmation that is not
-`code` into a question. What a file of the checkout itself says or leaves out is `code`, with what is common knowledge
-about it. A prediction of what a tool, service, validator, compiler, scheduler or library will output, compute or
-refuse for that file is `outside`, unless the checkout shows the result (a recorded output, a test that runs it, that
-library's source). A question of major weight holds an approval as before and never asks for changes.
-
 **Where the answer comes from, and what "no answer" means.** The answer is read from a model that read untrusted text,
 so it can only hold an approval back, or leave a minor where the mode already lets minors be.
 

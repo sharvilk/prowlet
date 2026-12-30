@@ -18,7 +18,6 @@ import {
   takeBackWhy,
 } from '../../src/core/changeRequests.js'
 import { answerAfter, earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
-import { disprovePrompt, RESTS_ON_RULE } from '../../src/core/prompts.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 import { CATEGORIES, SEVERITIES } from '../../src/core/findings.js'
@@ -399,18 +398,5 @@ describe('a risk the title or description names as accepted makes no request', (
     assert.deepEqual(stored(9, accepted), { open: 1, fixed: 0 })
     const beside = kept('B', { acceptedInText: ACCEPTED })
     assert.deepEqual(stored(9, kept('A', { mustFix: NO }), beside), { open: 1, fixed: 0 })
-  })
-})
-
-describe('what the verifier is told a finding rests on', () => {
-  it('keeps what a file says as code, and a prediction of what another program makes of it as outside', () => {
-    assert.match(RESTS_ON_RULE, /itself says or leaves out is "code"/)
-    assert.match(RESTS_ON_RULE, /A prediction of what a tool, service, validator/)
-    assert.match(RESTS_ON_RULE, /unless the checkout shows the result/)
-    assert.match(RESTS_ON_RULE, /"acme\.yml grants no write permission" is code/)
-    assert.match(RESTS_ON_RULE, /"the validator will reject acme\.yml" is outside/)
-    assert.ok(!RESTS_ON_RULE.includes('whatever it governs'))
-    const prompt = disprovePrompt({ title: 't', body: '', commitMessages: [], diff: '' }, [])
-    assert.ok(prompt.includes(RESTS_ON_RULE))
   })
 })
