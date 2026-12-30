@@ -2105,6 +2105,42 @@ describe('prowlet run --once', () => {
     assert.deepEqual(without.checkModels, [null])
   })
 
+  it('counts the reviews that failed in the last day, as the window’s list does, and says nothing of older ones', async () => {
+    const h = harness()
+    enqueue(1)
+    const failed = (n: number, at: number): void => {
+      store.raiseNotification({
+        kind: 'failed',
+        jobId: n,
+        repo: 'acme/api',
+        number: n,
+        headSha: 'a'.repeat(40),
+        title: 't',
+        summary: 's',
+        counts: {},
+        reviewId: null,
+        condition: null,
+        episode: `e${n}`,
+        dry: false,
+        createdAt: at,
+      })
+    }
+    const lines = async (): Promise<string[]> => [
+      /queue +(.*)/.exec((await h.run('status')).out)?.[1] ?? '',
+      /running.*/.exec((await h.run('inbox')).out)?.[0] ?? '',
+    ]
+    for (const line of await lines()) assert.doesNotMatch(line, /failed/)
+    failed(2, T0 - 7 * 24 * 60 * MIN)
+    for (const line of await lines()) assert.doesNotMatch(line, /failed/)
+    failed(3, T0 - 60 * MIN)
+    for (const line of await lines()) assert.match(line, / · 1 failed in the last 24 h/)
+    const json = JSON.parse((await h.run('inbox', '--json')).out) as {
+      health: { failedLastDay: number; queue: { failed: number } }
+    }
+    assert.deepEqual([json.health.failedLastDay, json.health.queue.failed], [1, 0])
+    assert.equal(store.countNotificationsSince(T0 - 24 * 60 * MIN).failed, 1)
+  })
+
   it('puts interrupted reviews back before the scheduler is asked, then reviews one', async () => {
     const h = harness()
     enqueue(1)
@@ -2114,7 +2150,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 0)
     assert.equal(
       out,
-      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass (review 4242)\n`,
+      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)\n`,
     )
     assert.deepEqual(h.reviewed, ['acme/api#1'])
     const done = store.listJobs()[0]
@@ -2124,7 +2160,7 @@ describe('prowlet run --once', () => {
     assert.equal(details[0], '1 interrupted review put back in the queue') // before anything is asked of GitHub
     assert.deepEqual(details.slice(-2), [
       'review started',
-      'reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass (review 4242)',
+      'reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)',
     ])
   })
 

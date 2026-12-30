@@ -76,7 +76,7 @@ import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { timedThreadRead } from './threadReads.js'
 import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
-import type { FixedCounts } from './panelResult.js'
+import type { FixedCounts, PanelResult } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
@@ -104,6 +104,29 @@ import { repoMemorySentence } from './repoMemory.js'
 import { attemptGate } from './stopGate.js'
 
 const attemptCount = (n: number): string => `${n} ${n === 1 ? 'try' : 'tries'}`
+
+/**
+ * What a finished review's history line says after what became of it and why, the most useful first: readings that did
+ * not finish, what the follow-up check found, the owner's notes, the repository's own files, and how a large pull
+ * request was read.
+ */
+export function reviewDetails(panel: PanelResult, noteQuoted: boolean, noteHolds: boolean): string {
+  const said = [
+    noteAsideSentence(panel, noteHolds),
+    noteQuoted ? NOTE_QUOTED : '',
+    repoMemorySentence(panel.repoMemory),
+  ].filter((part) => part !== '')
+  const { big, deepTraceBudget } = panel
+  return (
+    unfinishedNote(panel.lenses) +
+    (deepTraceBudget === undefined ? '' : `; ${secondTraceBudgetClause(deepTraceBudget)}`) +
+    followUpNote(panel.earlier?.checked) +
+    said.map((part) => `; ${part}`).join('') +
+    (big === undefined
+      ? ''
+      : `; large pull request, ${shapeSentence(big.shape, big.byFolder)}${reusedNote(big.reused)}`)
+  )
+}
 
 /**
  * The history line of a finished review: what became of it and how many findings it had, then why, then what else
@@ -1474,24 +1497,11 @@ export async function claimAndReview(
         now: doneAt,
       }),
     )
-    const asideSentence = noteAsideSentence(
+    const details = reviewDetails(
       record.panel,
+      noteQuoted,
       noteAsideHolds(repoSettings.noteAsideHoldsApproval),
     )
-    const memorySentence = repoMemorySentence(record.panel.repoMemory)
-    const details =
-      unfinishedNote(record.panel.lenses) +
-      (record.panel.deepTraceBudget === undefined
-        ? ''
-        : `; ${secondTraceBudgetClause(record.panel.deepTraceBudget)}`) +
-      followUpNote(record.panel.earlier?.checked) +
-      (asideSentence === '' ? '' : `; ${asideSentence}`) +
-      (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
-      (memorySentence === '' ? '' : `; ${memorySentence}`) +
-      (record.panel.big === undefined
-        ? ''
-        : `; large pull request, ${shapeSentence(record.panel.big.shape, record.panel.big.byFolder)}`) +
-      reusedNote(record.panel.big?.reused)
     const sentence = reviewSentence(step.note, record.findings, dry, details, step.reviewId)
     settle(() => {
       scheduling.recordSuccess(ticket)

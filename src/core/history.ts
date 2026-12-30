@@ -192,7 +192,7 @@ export const isWithdrawnLine = (detail: string): boolean =>
 export const DECISION_WORDS: Readonly<Record<Decision['reason'], string>> = {
   own_pull_request: 'it is your own pull request',
   clean_pass_not_approved: 'nothing above a nit, and there is no approval to give',
-  gate_revise: 'the review asks for changes before it can pass',
+  gate_revise: 'the review found something to revise',
   dropped_findings: 'some findings did not hold up',
   lowered_findings: 'some findings were rated lower on a second look',
   nits: 'only nits were found',

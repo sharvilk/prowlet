@@ -345,6 +345,20 @@ describe('the dashboard boxes added for reasons and outcomes', () => {
     }
   })
 
+  it('shows the failures of the last day in the queue box, and no row when there are none', () => {
+    const data = snapshot()
+    const counting = (failedLastDay: number): string =>
+      dash(
+        initialState({
+          ...data,
+          inbox: { ...data.inbox, health: { ...data.inbox.health, failedLastDay } },
+        }),
+        120,
+      )
+    assert.doesNotMatch(counting(0), /failed 24h/)
+    assert.match(counting(3), /failed 24h +3/)
+  })
+
   it('draws the idle line in the body tone', () => {
     const idle = initialState(snapshot({ dashboard: dashboard({ reviewing: [] }) }))
     const lines = render(idle, { columns: 100, rows: 20, color: 'truecolor' })

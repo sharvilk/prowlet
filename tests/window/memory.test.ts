@@ -115,6 +115,38 @@ const repoDoc = (over: Record<string, unknown> = {}): Record<string, unknown> =>
   ...over,
 })
 
+describe('the figures over one repository’s notes', () => {
+  const figuresOf = (over: Record<string, unknown>): string[] =>
+    flat(screen.memoryRepoView(repoDoc(over), NOW))
+      .filter((n) => n.attrs['class'] === 'strip-cell')
+      .map((cell) => cell.children.map(textOf).join(' / '))
+
+  it('counts the notes, those given to reviews, what they set aside and names the newest', () => {
+    const cells = figuresOf({
+      notes: [
+        note({ written: '2026-12-09T18:10:00.000Z', setAside: 2 }),
+        note({ id: 'n2', setAside: 1, reachesReview: false }),
+      ],
+      omitted: 1,
+    })
+    assert.equal(cells.length, 4)
+    assert.match(cells[0] ?? '', /^Notes \/ 3 /)
+    assert.match(cells[1] ?? '', /^Given to reviews \/ 1 /)
+    assert.match(cells[2] ?? '', /^Findings set aside \/ 3 \/ by the notes shown here/)
+    assert.match(cells[3] ?? '', /^Newest note \/ 2 d/)
+  })
+
+  it('says none or unknown, and keeps its four places', () => {
+    assert.match(figuresOf({ notes: [] })[3] ?? '', /– \/ none yet/)
+    const unread = figuresOf({ notes: [], unreadable: 'it cannot be read' })
+    assert.deepEqual(
+      unread.slice(0, 3).map((cell) => cell.split(' / ')[1]),
+      ['Unknown', 'Unknown', 'Unknown'],
+    )
+    assert.equal(figuresOf({ notes: [note({ setAside: null })] })[2]?.split(' / ')[1], 'Unknown')
+  })
+})
+
 describe('the list of repositories', () => {
   it('says what a note does and how to add and remove one, and links each repository', () => {
     const view = screen.memoryIndexView({

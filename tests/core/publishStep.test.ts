@@ -596,10 +596,7 @@ describe('publishing a review: a dry run', () => {
     assert.deepEqual(step.notification?.counts, { blocker: 1 })
     assert.equal(step.outcome, undefined)
     assert.equal(step.reviewId, null)
-    assert.equal(
-      step.note,
-      'would leave a private draft; the review asks for changes before it can pass',
-    )
+    assert.equal(step.note, 'would leave a private draft; the review found something to revise')
   })
 
   it('names what each decision would have done', async () => {
@@ -1228,10 +1225,7 @@ describe('publishing a review: rate-limit refusals and the other notes', () => {
   it('a draft written is named by its review id in the note, so a failed database still leaves it in the log', async () => {
     const t = build({ outcome: blocked })
     const step = await t.step()
-    assert.equal(
-      step.note,
-      'private draft left for you; the review asks for changes before it can pass',
-    )
+    assert.equal(step.note, 'private draft left for you; the review found something to revise')
   })
 })
 

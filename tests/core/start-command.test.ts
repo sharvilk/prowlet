@@ -479,7 +479,7 @@ describe('prowlet start', () => {
     assert.match(out, /^prowlet: watching; Ctrl-C stops it\n/)
     assert.match(
       out,
-      /review: acme\/api#1 .* reviewed, private draft left for you: 1 finding; the review asks for changes before it can pass \(review 4242\)\n.*review: acme\/api#2 .* reviewed, private draft left for you: 1 finding; the review asks for changes before it can pass \(review 4242\)\n/s,
+      /review: acme\/api#1 .* reviewed, private draft left for you: 1 finding; the review found something to revise \(review 4242\)\n.*review: acme\/api#2 .* reviewed, private draft left for you: 1 finding; the review found something to revise \(review 4242\)\n/s,
     )
     assert.deepEqual(r.state.sleeps, [60_000, 60_000], "idle: the next poll, at GitHub's interval")
     assert.deepEqual([r.state.acquired, r.state.released, r.listeners()], [1, 1, 0])
@@ -3425,7 +3425,7 @@ describe('publishing a review', () => {
     assert.equal(code, 0)
     assert.match(
       out,
-      /reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass \(review 4242\)\n$/,
+      /reviewed, private draft left for you: 2 findings; the review found something to revise \(review 4242\)\n$/,
     )
     assert.equal(r.writerDouble.created().length, 1)
     assert.deepEqual(
@@ -3449,7 +3449,7 @@ describe('publishing a review', () => {
         .some(
           (e) =>
             e.detail ===
-            'reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass (review 4242)',
+            'reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)',
         ),
     )
     assert.equal(store.listJobs()[0]?.dry, false)
@@ -3480,7 +3480,7 @@ describe('publishing a review', () => {
           .some(
             (e) =>
               e.detail ===
-              'reviewed in a dry run, would leave a private draft: 2 findings; the review asks for changes before it can pass; nothing was posted',
+              'reviewed in a dry run, would leave a private draft: 2 findings; the review found something to revise; nothing was posted',
           ),
       )
       assert.equal(r.sent.length, 0)
