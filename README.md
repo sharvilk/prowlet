@@ -884,16 +884,23 @@ not approve, and a review that takes it back can approve in the same breath.
 What the author sees is one review that requests changes, titled "🔴 Changes requested". Its first sentence says how
 many problems have to be fixed (and, when more are listed to fix than the request rests on, which ones it rests on),
 the next what takes the request back: "This request goes away by itself once a review of a new commit finds none of
-these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
+these problems, and a second check rules out whatever else it finds at this level, with its second, deeper reading
+finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
 merging**, those it rests on first.
 
+
+**What else holds it.** A serious problem the request does not rest on, one you would be asked to fix before merging,
+also keeps a standing request, unless a second check of that same review looked at it and did not confirm it. A check
+that did not run, did not finish or gave nothing usable for it lets nothing go. Where such a problem is all that is left,
+the review runs the second check on it, so the request never goes on for a problem only one check confirmed; where the
+request's own problems are still there, there is nothing to decide and no extra pass runs.
 
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
 is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
 follow-up check answered each one fixed, quoting the code, or says of those still there that they can follow after the
-merge, and nothing else in that review would make a request), when you
-dismiss the findings it rests on, and when you turn the repository's `request_changes` off or take it out of
+merge, and nothing else in that review holds it), when you
+dismiss the findings it rests on and nothing else holds it, and when you turn the repository's `request_changes` off or take it out of
 `config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
 is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
 stops and leaves the request on GitHub for you to dismiss.

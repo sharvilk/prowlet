@@ -5157,6 +5157,7 @@ describe('runPanel: the second check before a request for changes', () => {
     blocking: panel.blocking.map((finding) => {
       const copy = { ...finding }
       delete copy.confirmedTwice
+      delete copy.secondAnswer
       return copy
     }),
   })
@@ -5236,6 +5237,16 @@ describe('runPanel: the second check before a request for changes', () => {
     const panel = panelOf(await runPanel(deps, request, withHook()))
     assert.equal(panel.blocking[0]?.confirmedTwice, true)
   })
+
+  const REFUSED = ['refuted', 'unsure', 'minor', 'can follow']
+  for (const [name, reply] of NOT_AGREED) {
+    const judged = REFUSED.includes(name)
+    it(`${judged ? 'keeps' : 'records no'} answer against the finding for ${name}`, async () => {
+      const { deps } = setup([...first, reply])
+      const panel = panelOf(await runPanel(deps, request, withHook()))
+      assert.equal(panel.blocking[0]?.secondAnswer, judged ? 'refused' : undefined)
+    })
+  }
 
   it('gives no mark when it runs out of time', async () => {
     const { deps } = setup([...first, { stdout: '', over: { timedOut: true } }])

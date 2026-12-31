@@ -12,11 +12,12 @@ import {
   asksForChanges,
   mayBeRequested,
 } from '../../src/core/changeRequest.js'
-import { earlierFindingsOf } from '../../src/core/earlierFindings.js'
+import { asksInRecord } from '../../src/core/changeRequests.js'
+import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { wouldRequest } from '../../src/core/publishStep.js'
-import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
-import { JOB, NOW, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
+import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
+import { HEAD, JOB, NOW, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
 import type { PanelRun } from '../panelFixtures.js'
@@ -302,6 +303,165 @@ describe('when a second check is paid for', () => {
       { pull: 'throws' },
     ] satisfies Setup[]) {
       assert.equal((await ask(over)).length, 1, JSON.stringify(over))
+    }
+  })
+})
+
+/** A request made for A alone, the second check having refused B, and what a review of a later commit does with it. */
+describe('a request never goes on for a problem only one check confirmed', () => {
+  const A = { ...blocker('a'), title: 'A loses data' }
+  const B = { ...blocker('b'), title: 'B breaks login' }
+  const C = { ...blocker('c'), title: 'C leaks a key' }
+  const keyOf = (one: { path: string; category: string; title: string }): string =>
+    fingerprintOf(one.path, one.category, one.title)
+  const row: StoredChangeRequest = { ...ROW, findingKeys: [keyOf(A)] }
+  const earlier = (a: 'fixed' | 'still') => ({
+    entries: [
+      {
+        key: keyOf(A),
+        title: A.title,
+        path: A.path,
+        severity: 'blocker' as const,
+        status: a,
+        cited: 'src/a.ts:1',
+      },
+    ],
+  })
+  type Second = 'agreed' | 'refused' | 'accepted' | 'unchecked'
+  const later = (a: 'fixed' | 'still', others: [typeof B, Second][]): PanelRun => {
+    const run = outcomeOf({
+      kept: [...(a === 'still' ? [A] : []), ...others.map(([one]) => one)],
+      earlier: earlier(a),
+    })
+    return {
+      ...run,
+      panel: {
+        ...run.panel,
+        blocking: run.panel.blocking.map((finding) => {
+          const rest = { ...finding }
+          delete rest.confirmedTwice
+          const second = others.find(([one]) => one.title === finding.title)?.[1]
+          if (second === 'agreed') rest.confirmedTwice = true
+          else if (second === 'refused' || second === 'accepted') rest.secondAnswer = second
+          return rest
+        }),
+      },
+    }
+  }
+
+  const TABLE: [string, PanelRun, 'goes' | 'stays'][] = [
+    ['A fixed, B left', later('fixed', [[B, 'refused']]), 'goes'],
+    ['A left, B fixed', later('still', []), 'stays'],
+    ['both fixed', later('fixed', []), 'goes'],
+    ['a new C confirmed twice', later('fixed', [[C, 'agreed']]), 'stays'],
+    ['a new C confirmed once, the check done', later('fixed', [[C, 'refused']]), 'goes'],
+    ['a new C, the check failed', later('fixed', [[C, 'unchecked']]), 'stays'],
+    ['B agreed by the later review', later('fixed', [[B, 'agreed']]), 'stays'],
+    ['B’s risk accepted by the second answer only', later('fixed', [[B, 'accepted']]), 'stays'],
+  ]
+  for (const [name, outcome, end] of TABLE) {
+    it(`${name}: the request ${end}, and nothing is approved`, async () => {
+      const t = build({ ...ASKING, requestRow: row, outcome })
+      await t.step()
+      assert.equal(t.cleared.length, end === 'goes' ? 1 : 0)
+      assert.equal(t.w.changed().length, 0)
+      if (outcome.panel.blocking.length > 0) assert.deepEqual(t.w.approved(), [])
+    })
+  }
+
+  it('the owner dismisses A: B, refused, holds nothing; B unchecked or agreed still holds', () => {
+    const dismissal: StoredDismissal = {
+      fingerprint: keyOf(A),
+      title: A.title,
+      reason: 'fine',
+      severity: 'blocker',
+      security: false,
+      headSha: HEAD,
+      dismissedAt: NOW,
+      revokedAt: null,
+    }
+    for (const [second, held] of [
+      ['refused', false],
+      ['unchecked', true],
+      ['agreed', true],
+      ['accepted', true],
+    ] as const) {
+      const record = buildReviewRecord({
+        job: JOB,
+        panel: later('still', [[B, second]]).panel,
+        passUsage: [],
+        step: {},
+        foldDuplicates: true,
+        now: NOW,
+      })
+      assert.equal(asksInRecord(record, [dismissal], null, DEFAULT_REQUEST_LEVELS), held, second)
+    }
+  })
+
+  it('says on GitHub what every row of the table does', async () => {
+    const t = build({ ...ASKING, outcome: later('still', [[B, 'refused']]) })
+    const run = t.input.panel.blocking.map((finding) =>
+      finding.title === A.title ? { ...finding, confirmedTwice: true as const } : finding,
+    )
+    const made = build({
+      ...ASKING,
+      outcome: { panel: { ...t.input.panel, blocking: run }, diff: t.input.diff },
+    })
+    await made.step()
+    assert.match(
+      made.w.changed()[0]?.body ?? '',
+      /this request rests on the first\. This request goes away by itself once a review of a new commit finds none of the problems it rests on, and a second check rules out whatever else it finds at this level, /,
+    )
+  })
+
+  describe('the second check runs for a standing request only where it decides something', () => {
+    const ask = async (outcome: PanelRun, over: Setup = {}) => {
+      const t = build({ ...ASKING, requestRow: row, outcome, ...over })
+      const { requests } = t.input
+      assert.ok(requests !== undefined)
+      const wanted = await wouldRequest({ ...t.input, gates: requests })
+      return wanted.map((one) => one.id)
+    }
+    const open = later('fixed', [[B, 'unchecked']])
+
+    it('where only the other problem holds it: asked about that one', async () => {
+      assert.deepEqual(await ask(open), ['b'])
+    })
+
+    it('also with the owner’s switch off, which stops no take-back', async () => {
+      assert.deepEqual(await ask(open, { requestSwitch: false }), ['b'])
+    })
+
+    const NEVER: [string, PanelRun, Setup][] = [
+      ['one of its own is still there', later('still', [[B, 'unchecked']]), {}],
+      ['nothing else asks', later('fixed', []), {}],
+      ['PRowlet is paused', open, { pausedLater: true }],
+      ['the repository stopped asking', open, { requestChanges: false, requestsEnabled: true }],
+      ['the pull request moved on', open, { pull: { head: sha(0xd4) } }],
+      [
+        'another finding holds whatever a check says',
+        (() => {
+          const run = later('fixed', [
+            [B, 'unchecked'],
+            [C, 'unchecked'],
+          ])
+          return {
+            ...run,
+            panel: {
+              ...run.panel,
+              blocking: run.panel.blocking.map((finding) =>
+                finding.title === C.title ? { ...finding, acceptedInText: { text: 'h' } } : finding,
+              ),
+            },
+          }
+        })(),
+        {},
+      ],
+    ]
+    for (const [name, outcome, over] of NEVER) {
+      it(`not where ${name}`, async () => {
+        assert.deepEqual(await ask(outcome, over), [])
+      })
     }
   })
 })

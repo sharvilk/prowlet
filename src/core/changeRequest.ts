@@ -9,8 +9,8 @@
 //              │
 //              └─ mayBeRequested ─► AND  a second, separate check agreed (`confirmedTwice`)
 //
-// Only MAKING a request needs the second check. Keeping one that stands, taking it back and approval go by
-// `asksForChanges`: one check is enough to hold what is already held.
+// Keeping a request that stands and taking it back go by `holdsRequest`: one check is enough to hold, unless a second
+// check of that review refused the finding. Approval goes by `asksForChanges` and never reads the second check.
 //
 // MAKING a request needs that "yes": no answer is no. A request that already stands is judged the other way round
 // (changeRequests.ts): a problem it lists is let go on that ground only by the answer "it can follow" (`canFollow`),
@@ -56,6 +56,8 @@ export type Candidate = {
   acceptedInText?: { text: string } | undefined
   /** A second, separate check agreed that this finding asks for changes. Absent is no. */
   confirmedTwice?: true | undefined
+  /** That check judged it and did not agree; see `Finding`. */
+  secondAnswer?: 'refused' | 'accepted' | undefined
 }
 
 /** Whether the verifier answered that this finding can follow after the merge. No answer is not that. */
@@ -130,6 +132,17 @@ export function asksForChanges(finding: Candidate, levels: RequestLevels): boole
 /** Whether a request may be made for this finding: it asks for changes and a second check agreed. */
 export function mayBeRequested(finding: Candidate, levels: RequestLevels): boolean {
   return asksForChanges(finding, levels) && finding.confirmedTwice === true
+}
+
+/**
+ * Whether this finding keeps a standing request of PRowlet's standing: it asks for changes on one check, and no second
+ * check of its review refused it. A check that did not run, did not finish or gave no usable answer for it refused
+ * nothing, so a request is never let go because nobody looked. A sentence that accepts the risk only stops a new
+ * request, so it lets nothing go here.
+ */
+export function holdsRequest(finding: Candidate, levels: RequestLevels): boolean {
+  if (finding.secondAnswer === 'refused') return false
+  return asksForChanges({ ...finding, acceptedInText: undefined }, levels)
 }
 
 /**

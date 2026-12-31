@@ -47,6 +47,7 @@ import {
   SECOND_CHECK_REFUSED_SENTENCE,
   SECOND_CHECK_UNFINISHED_SENTENCE,
   asksForChanges,
+  holdsRequest,
   kindOf,
   stillRequests,
 } from './changeRequest.js'
@@ -57,6 +58,7 @@ import {
   findOwnRequestReview,
   fixedKeysAfter,
   mayTakeBack,
+  type RequestStanding,
   sameBase,
   lookOwnRequestReview,
   requestStandingFromPanel,
@@ -765,14 +767,50 @@ function notAgreedSentence(input: DecisionInput, secondCheck: 'done' | 'failed')
 }
 
 /**
- * The findings the second check is to judge: those this review's request would rest on, if every one passed it. Empty
- * when no request would be made, asked of the very decision the step publishes by, so that no pass is paid for.
+ * For a pull request with a standing request: the findings that alone keep it, when a second check refusing them would
+ * take it back. Empty when the take-back is decided without them, so that no pass is paid for.
+ */
+async function holdingAlone(
+  input: DecisionInput & TakeBackReads,
+  row: StoredChangeRequest,
+): Promise<readonly AskingFinding[]> {
+  if (input.requests === undefined) return []
+  const asking = askingFindings(input, input.requests.levels)
+  if (asking.length === 0) return []
+  const ids = new Set(asking.map((one) => one.id))
+  const panel = {
+    ...input.panel,
+    blocking: input.panel.blocking.map((finding) =>
+      ids.has(finding.id) ? { ...finding, secondAnswer: 'refused' as const } : finding,
+    ),
+  }
+  try {
+    const p = await plan({ ...input, panel })
+    if (p.own || !goesOutOnItsFindings(p)) return []
+    return (await takeBackStanding({ ...input, panel }, row)) === null ? [] : asking
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The findings the second check is to judge: those this review's request would rest on if every one passed it, or those
+ * that alone keep a standing one. Empty when the pass would decide nothing, asked of the very decisions the step
+ * publishes and takes back by.
  */
 export async function wouldRequest(
-  input: DecisionInput & { gates: RequestGates },
+  input: DecisionInput & TakeBackReads & { gates: RequestGates },
 ): Promise<readonly AskingFinding[]> {
   const { requests, gates, job, state } = input
-  if (isOwnPull(job.author, state.login) || job.commentOnly !== undefined) return []
+  if (isOwnPull(job.author, state.login)) return []
+  let row: StoredChangeRequest | null = null
+  try {
+    row = gates.live()
+  } catch {
+    // a ledger that cannot be read bars nothing
+  }
+  if (row !== null) return holdingAlone(input, row)
+  if (job.commentOnly !== undefined) return []
   if (input.publish !== 'post' || requests?.enabled !== true || !requests.ownerSwitch) return []
   if (barred(switchBar(gates)) || barred(ledgerBar(gates))) return []
   const asking = askingFindings(input, requests.levels)
@@ -1776,7 +1814,7 @@ function goesOutOnItsFindings(p: Pick<Plan, 'decision' | 'scanHold'>): boolean {
  * while the review ran, or either one unreadable, leaves the request standing. Findings answered fixed need neither.
  */
 async function asideStillStands(
-  input: PublishStepInput,
+  input: TakeBackReads,
   requestKeys: readonly string[],
 ): Promise<boolean> {
   const { panel } = input
@@ -1823,50 +1861,17 @@ async function takeBackRequest(
   /** Set to what this review answered fixed, for the caller to keep once the review's outcome is known. */
   fixed: { keep?: { row: StoredChangeRequest; keys: readonly string[] } },
 ): Promise<false | TookBack> {
-  const { requests, job } = input
+  const { requests } = input
   if (requests === undefined || input.dry) return false
   try {
     const row = requests.live()
-    if (row === null || row.state !== 'standing' || input.pausedNow()) return false
-    const settings = await input.readPostSettings()
-    if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
-    if (input.panel.gate === 'STOP') return false
+    if (row === null) return false
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
-    fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
-    const verdict = panelVerdict(input.panel, {
-      foldDuplicates: input.foldDuplicates,
-      requestLevels: settings.requestLevels,
+    const standing = await takeBackStanding(input, row, () => {
+      fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
     })
-    const standing = requestStandingFromPanel(row, input.panel)
-    if (!verdict.ok || standing === null) return false
-    // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
-    const allows = mayTakeBack({
-      standing,
-      // the sentence that accepts a risk only stops a new request: such a problem still keeps one that stands
-      asking: verdict.verdict.requesting !== 0 || verdict.unasked !== undefined,
-      deepReadFailed: input.panel.deepTrace === 'failed',
-      scanHeld: false,
-    })
-    if (!allows) return false
-    if (!(await asideStillStands(input, row.findingKeys))) return false
-    const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-    const live = await readLivePull(input.http, repo, job.number, input.sleep)
-    if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
-      return false
-    }
-    // nor on a review of the diff against the branch it was to merge into before
-    if (!sameBase(job.baseRef, live.baseRef)) return false
-    // nor on a commit that a review already on the pull request says the scan matched
-    if (input.state.login === null) return false
-    const seen = await findViewerReviews(
-      input.http,
-      repo,
-      job.number,
-      input.state.login,
-      job.headSha,
-    )
-    if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
+    if (standing === null) return false
     const done = (await requests.clear(row, takeBackWhy(standing))).kind === 'cleared'
     const later = standing.later !== undefined
     if (done) {
@@ -1880,6 +1885,61 @@ async function takeBackRequest(
   } catch {
     return false
   }
+}
+
+/** What the take-back reads of a review and of the moment. */
+type TakeBackReads = Pick<
+  PublishStepInput,
+  | 'job'
+  | 'panel'
+  | 'foldDuplicates'
+  | 'state'
+  | 'http'
+  | 'sleep'
+  | 'dry'
+  | 'pausedNow'
+  | 'readPostSettings'
+  | 'dismissalsStandNow'
+  | 'noteIdsNow'
+>
+
+/**
+ * How the findings of a standing request stand when this review takes it back; null when it stays. `reviewed` is called
+ * once the review is one that could take it back. Throws what it cannot read.
+ */
+async function takeBackStanding(
+  input: TakeBackReads,
+  row: StoredChangeRequest,
+  reviewed?: () => void,
+): Promise<RequestStanding | null> {
+  const { job } = input
+  if (input.dry || row.state !== 'standing' || input.pausedNow()) return null
+  const settings = await input.readPostSettings()
+  if (settings === null || !settings.requestChanges || settings.publish !== 'post') return null
+  if (input.panel.gate === 'STOP') return null
+  reviewed?.()
+  const standing = requestStandingFromPanel(row, input.panel)
+  if (standing === null) return null
+  // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
+  const allows = mayTakeBack({
+    standing,
+    asking: input.panel.blocking.some((finding) => holdsRequest(finding, settings.requestLevels)),
+    deepReadFailed: input.panel.deepTrace === 'failed',
+    scanHeld: false,
+  })
+  if (!allows) return null
+  if (!(await asideStillStands(input, row.findingKeys))) return null
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  const live = await readLivePull(input.http, repo, job.number, input.sleep)
+  if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
+    return null
+  }
+  // nor on a review of the diff against the branch it was to merge into before
+  if (!sameBase(job.baseRef, live.baseRef)) return null
+  // nor on a commit that a review already on the pull request says the scan matched
+  if (input.state.login === null) return null
+  const seen = await findViewerReviews(input.http, repo, job.number, input.state.login, job.headSha)
+  return seen.scanHeld || seen.pending.kind === 'unreadable' ? null : standing
 }
 
 /** What the one last look read right before a write: the pause, the owner's switch, the configuration, and the owner's request. */

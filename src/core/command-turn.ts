@@ -1177,6 +1177,23 @@ export async function claimAndReview(
       ids: () => store.changeRequestIds(target.repo, job.number),
     },
   })
+  /** What taking a standing request back reads of the moment, for a review that set these findings aside. */
+  const takeBackFacts = (aside: PanelResult['dismissed']) => ({
+    dry,
+    pausedNow: () => pausedNow(store),
+    readPostSettings: () => postSettingsNow(state, target.repo),
+    ...((aside ?? []).length === 0
+      ? {}
+      : {
+          dismissalsStandNow: () =>
+            stillSetAside(aside ?? [], store.listDismissals(target.repo, job.number)),
+        }),
+    // a note beyond the newest ones a review is given reads as gone here: the safe direction
+    noteIdsNow: async () => {
+      const present = await notesForReview(context.ports.app.profile, target.repo)
+      return present.ok ? new Set(present.notes.map((note) => note.id)) : null
+    },
+  })
   const dismissed = new Map<string, DismissedFacts>(
     [...liveDismissals(store.listDismissals(target.repo, job.number))].map(([key, entry]) => [
       key,
@@ -1276,6 +1293,7 @@ export async function claimAndReview(
             clock,
             ...look,
             ...decisionFacts(),
+            ...takeBackFacts(look.panel.dismissed),
             approval: approvalStepInput(
               store,
               deps.config,
@@ -1420,7 +1438,6 @@ export async function claimAndReview(
       diagrams: config.publishing.diagrams,
       footerStyle: config.publishing.footerStyle,
       clock,
-      dry,
       approval: {
         ...approval,
         logApproval: () => {
@@ -1505,22 +1522,7 @@ export async function claimAndReview(
               )
         },
       },
-      pausedNow: () => pausedNow(store),
-      readPostSettings: () => postSettingsNow(state, target.repo),
-      ...((record.panel.dismissed ?? []).length === 0
-        ? {}
-        : {
-            dismissalsStandNow: () =>
-              stillSetAside(
-                record.panel.dismissed ?? [],
-                store.listDismissals(target.repo, job.number),
-              ),
-          }),
-      // a note beyond the newest ones a review is given reads as gone here: the safe direction
-      noteIdsNow: async () => {
-        const present = await notesForReview(context.ports.app.profile, target.repo)
-        return present.ok ? new Set(present.notes.map((note) => note.id)) : null
-      },
+      ...takeBackFacts(record.panel.dismissed),
       notified,
       now: clock.now(),
       writer: () => app.approvalWriter(gate),

@@ -21,7 +21,7 @@
 //   otherwise                          keep
 
 import { dismissalReach, fingerprintOf, keyOfKept } from './earlierFindings.js'
-import { asksForChanges, canFollow } from './changeRequest.js'
+import { canFollow, holdsRequest } from './changeRequest.js'
 import type { Candidate, RequestLevels } from './changeRequest.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import { liveDismissals } from './findingDismissals.js'
@@ -261,7 +261,7 @@ function answeredLater(found: readonly Answerable[], all: readonly Answerable[])
 export type TakeBackFacts = {
   /** How the findings the request rests on stand. */
   standing: RequestStanding
-  /** Something the review found, old or new, asks for changes at its level. */
+  /** Something the review found, old or new, holds a request (`holdsRequest`). */
   asking: boolean
   /** A later review's deeper reading did not finish, so it cannot say nothing new is there. */
   deepReadFailed: boolean
@@ -299,7 +299,7 @@ function setAside(
   )
 }
 
-/** Whether any finding of a stored review asks for changes under these levels and has not been set aside. */
+/** Whether any finding of a stored review keeps a request standing under these levels and has not been set aside. */
 export function asksInRecord(
   record: Pick<StoredReviewRecord, 'findings'>,
   dismissals: readonly StoredDismissal[],
@@ -309,9 +309,7 @@ export function asksInRecord(
   const live = liveDismissals(dismissals)
   return record.findings.some(
     (finding) =>
-      // a sentence that accepts the risk only stops a new request: the finding still keeps one that stands
-      asksForChanges({ ...finding, acceptedInText: undefined }, levels) &&
-      !setAside(finding, live.get(keyOfKept(finding)), noteIds),
+      holdsRequest(finding, levels) && !setAside(finding, live.get(keyOfKept(finding)), noteIds),
   )
 }
 

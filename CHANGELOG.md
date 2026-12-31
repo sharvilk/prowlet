@@ -14,7 +14,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A request for changes needs two separate checks to agree. When a review would ask for changes, one more pass checks
   those findings again, and only what both confirm is asked for. Otherwise the review is a Comment and you are told why.
-  A request that already stands is kept and taken back as before.
+  A request that already stands no longer goes on for a problem only one check confirmed: when that is all that is left,
+  the second check runs on it, and one that did not finish lets nothing go.
 
 ### Changed
 

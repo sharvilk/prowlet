@@ -1,6 +1,6 @@
 ### 🔴 Changes requested
 
-3 problems have to be fixed before this merges; this request rests on the first. This request goes away by itself once a review of a new commit finds none of the problems it rests on and nothing new at this level, with its second, deeper reading finished where it needs one; @riley can also dismiss it.
+3 problems have to be fixed before this merges; this request rests on the first. This request goes away by itself once a review of a new commit finds none of the problems it rests on, and a second check rules out whatever else it finds at this level, with its second, deeper reading finished where it needs one; @riley can also dismiss it.
 
 **🔴 Fix before merging**
 

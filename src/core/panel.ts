@@ -2681,26 +2681,28 @@ async function runPasses(
     ])
     const answer = ran.ok ? parseVerdicts(ran.value.text, shown) : null
     const agreed = new Set<string>()
-    const accepted = new Set<string>()
+    const notAgreed = new Map<string, NonNullable<PanelFinding['secondAnswer']>>()
     if (ran.ok) {
       const opened = filesRead(ran.value.toolCalls, spellings)
       for (const [index, finding] of order.entries()) {
         const given = answer?.ok === true ? answer.value.verdicts[index] : undefined
         const level = levels.get(finding.id)
-        if (
+        // an answer with no reason, from outside the checkout or without its file opened is no check at all
+        const looked =
           given !== undefined &&
-          level !== undefined &&
-          given.verdict === 'confirmed' &&
           given.outside !== true &&
-          SEVERITIES.indexOf(given.severity ?? finding.severity) >= SEVERITIES.indexOf(level) &&
-          given.mustFix?.must === true &&
           given.reason.trim() !== '' &&
           (deletedInFull(finding.path, about.diff) ||
             (!unopenable(finding) && opened.has(comparablePath(finding.path))))
-        ) {
-          if (accepts(given.acceptedQuote)) accepted.add(finding.id)
-          else agreed.add(finding.id)
-        }
+        if (!looked || level === undefined) continue
+        const holds =
+          given.verdict === 'confirmed' &&
+          SEVERITIES.indexOf(given.severity ?? finding.severity) >= SEVERITIES.indexOf(level)
+        // a confirmation that does not say whether it must be fixed neither agrees nor refuses
+        if (holds && given.mustFix === undefined) continue
+        if (!holds || given.mustFix?.must !== true) notAgreed.set(finding.id, 'refused')
+        else if (accepts(given.acceptedQuote)) notAgreed.set(finding.id, 'accepted')
+        else agreed.add(finding.id)
       }
     } else {
       if (HARD_SECOND_READING_FAILURES.has(ran.failure.kind)) {
@@ -2713,7 +2715,8 @@ async function runPasses(
     }
     for (const finding of now.blocking) {
       if (agreed.has(finding.id)) finding.confirmedTwice = true
-      if (accepted.has(finding.id)) finding.secondAnswer = 'accepted'
+      const answered = notAgreed.get(finding.id)
+      if (answered !== undefined) finding.secondAnswer = answered
     }
     lensRecords.push(
       ran.ok && answer?.ok === true

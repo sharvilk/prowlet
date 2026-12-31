@@ -2481,7 +2481,8 @@ answers must agree before one is made.
 
 ```text
  the review is finished (after the second trace too)
-      │  something confirmed must be fixed, and `wouldRequest` names findings (else: no pass, no cost)
+      │  something confirmed must be fixed, and `wouldRequest` names findings (else: no pass, no cost): those a new
+      │  request would rest on, or those that alone keep a standing one
       ▼
  one `second-check` pass: the refuter's own prompt over those findings only, shuffled and relabelled, at the severity
       │  the first check settled; the refuter's model, effort and time limit; what is left of the budget
@@ -2489,14 +2490,28 @@ answers must agree before one is made.
  for each finding: confirmed, by code, the severity still at its kind's level, must be fixed before merging,
       │            its file opened, a reason given ─► `confirmedTwice: true`; anything else ─► no mark
       │            all of that, but it quotes a sentence accepting the risk ─► `secondAnswer: accepted`, no mark
+      │            checked and not confirmed, below the level, or can follow ─► `secondAnswer: refused`, no mark
+      │            no answer, no reason, not by code, file not opened, no "must" ─► neither: nobody looked
       ▼
- the mark is all it adds: no verdict, severity, text, `mustFix`, approval or listed finding changes
+ it adds these two fields only: no verdict, severity, text, `mustFix`, approval or listed finding changes
 ```
+
+**What keeps a standing request** (`holdsRequest`, the one rule the take-back on a review, `asksInRecord` and so the
+owner's dismissal use): a finding that asks on one check and was not `refused`. So a request is never let go because a
+check was missing, failed or gave nothing usable, and never stays for a problem a second check of that review did not
+confirm. A problem the request rests on holds it while it is not fixed, set aside or answered "it can follow", whatever a
+second check says.
+
+**The second check for a standing request** runs only where it decides something: `wouldRequest` asks the take-back
+itself (`takeBackStanding`, with the plan that must go out on its findings) as if the check refused every asking finding.
+Where the request would then be taken back, those findings are checked; otherwise there is no pass. The owner's
+`request-changes` switch does not matter here, since it stops no take-back. A later review asks again: the marks are
+never carried.
 
 `wouldRequest` (`publishStep.ts`) answers with the decision the step publishes by, taking every asking finding as
 agreed. It names nothing unless the repository posts and asks for changes, the owner's switch is on, the review is not
-limited to comments, the pull request is not the owner's own, no request of PRowlet's stands or is stuck, the owner
-dismissed none, and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
+limited to comments, the pull request is not the owner's own, no request of PRowlet's stands (see below for one that
+does) or is stuck, the owner dismissed none, and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
 a yes: the check is harmless to pay for and the last look decides.
 
 The pass is not run for a merged or closed pull request, with less money left than the smallest pass gets, or when the
@@ -4475,7 +4490,7 @@ of one that may stand.
 
 The body, in order: the title `🔴 Changes requested` (the first line, which `isOwnRequestBody` tests), a lead with the
 count of problems and what takes the request back ("This request goes away by itself once a review of a new commit finds
-none of these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @owner can also dismiss it."), **🔴 Fix before merging** (every
+none of these problems, and a second check rules out whatever else it finds at this level, with its second, deeper reading finished where it needs one; @owner can also dismiss it."), **🔴 Fix before merging** (every
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
@@ -4545,7 +4560,7 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 
 | Where | When |
 | --- | --- |
-| the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
+| the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still holds a request (`holdsRequest`, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
 **The head is read again right before the dismissal** (one more read per dismissal). The review or the pass judged one
@@ -4575,10 +4590,11 @@ author and no "the author has not seen it", and says PRowlet may have requested 
 **A listed problem that can follow.** A problem a later review still lists, answered "it can follow", is settled too,
 and the take-back says so (`can_follow`: "none of the problems it listed is a reason to ask for changes now") in the dismissal,
 the history, the next review's first lines and the request's row. "Nothing new at this level" is judged by the rule for
-making a request, so a new finding with no "must" does not hold a request.
+making a request, so a new finding with no "must" does not hold a request, and neither does one a second check of that
+review refused.
 
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
-the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
+the review found (old or new) holds a request (`holdsRequest`) with the owner's dismissals and notes applied, a later
 review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
 records, and the scan sentence on a review of that commit). The review must also have read the pull request against the
 base branch it has now (`sameBase`): the record keeps it as `coverage.baseRef`, the publish step compares the job's with
@@ -4589,11 +4605,13 @@ the request stands, the head-move pass queues the finished job of the present co
 review takes the request back, or leaves it with the history line "nothing new posted; PRowlet's request for changes on
 this commit still stands"; it sends no second notice and no second request. The publish step fills it from the review it is writing up,
 the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
-and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
+and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too, or a second
+check of that review refused it.
 
 A request left standing only because the second reading did not finish is said where it can be missed: the request's own
 lead names that condition, the Comment adds "The request for changes still stands until a review finishes the second,
-deeper reading and finds none of its problems and nothing new at its level; @owner can also dismiss it.", and the
+deeper reading, finds none of its problems, and a second check rules out whatever else it finds at its level; @owner can
+also dismiss it.", and the
 owner's notice starts with "Your request for changes from abc1234 still stands: ...". Where the reading stopped at the
 budget, the notice names the setting to raise and says it once per pull request.
 
