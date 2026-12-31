@@ -735,49 +735,62 @@ export function scrollFlows(flow: Register): void {
           const groups = await page.eval<string[]>(
             `[...document.querySelectorAll('#screen button[data-group]')].map((b) => b.dataset.key)`,
           )
+          const button = (key: string): string =>
+            `document.querySelector('#screen button[data-key="${key}"]')`
+          const topOf = (key: string): string =>
+            `Math.round(${button(key)}.getBoundingClientRect().top)`
+          /** Scrolls until the group's heading is the topmost thing in view; false when the page is too short for it. */
+          const putAtTop = (key: string): Promise<boolean> =>
+            page.eval<boolean>(`(() => {
+            const main = document.getElementById('screen')
+            const from = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0)
+            main.scrollTop += ${button(key)}.getBoundingClientRect().top - from - 1
+            return main.scrollTop > 0 && Math.abs(${button(key)}.getBoundingClientRect().top - from - 1) <= 1
+          })()`)
+          /** Clicks the group, and says where its heading went and how much page is left below the view. */
+          const toggle = async (key: string, open: boolean): Promise<[number, number, number]> => {
+            const before = await page.eval<number>(topOf(key))
+            await page.eval(`${button(key)}.click()`)
+            await sleep(150)
+            assert.equal(
+              await page.eval<string>(`${button(key)}.getAttribute('aria-expanded')`),
+              String(open),
+              `${key} was not ${open ? 'opened' : 'shut'}`,
+            )
+            return [before, ...(await page.eval<[number, number]>(`[${topOf(key)}, ${LEFT}]`))]
+          }
+          const LEFT = `((m) => Math.round(m.scrollHeight - m.clientHeight - m.scrollTop))(document.getElementById('screen'))`
           let toggled = 0
-          // the taller the window, the sooner the page is too short once a group is shut
-          for (const height of [600, 700, 800, 900]) {
-            await page.viewport(1280, height)
-            await sleep(100)
-            for (const key of groups) {
-              const button = `document.querySelector('#screen button[data-key="${key}"]')`
-              const top = `Math.round(${button}.getBoundingClientRect().top)`
-              const inReach = await page.eval<boolean>(`(() => {
-              const main = document.getElementById('screen')
-              const from = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0)
-              main.scrollTop += ${button}.getBoundingClientRect().top - from - 1
-              return main.scrollTop > 0 && Math.abs(${button}.getBoundingClientRect().top - from - 1) <= 1
-            })()`)
-              if (!inReach) continue
-              for (const what of ['shut', 'opened']) {
-                const before = await page.eval<number>(top)
-                await page.eval(`${button}.click()`)
-                await sleep(150)
-                assert.equal(
-                  await page.eval<string>(`${button}.getAttribute('aria-expanded')`),
-                  what === 'shut' ? 'false' : 'true',
-                  `${key} was not ${what}`,
-                )
-                const [after, atEnd] = await page.eval<[number, boolean]>(`(() => {
-                const main = document.getElementById('screen')
-                return [${top}, main.scrollTop + main.clientHeight >= main.scrollHeight - 1]
-              })()`)
-                // a page that got too short to hold it there ends at its foot
-                if (what === 'shut' && atEnd) {
-                  await page.eval(`${button}.click()`)
-                  await sleep(100)
-                  break
-                }
-                toggled += 1
-                if (Math.abs(after - before) > 1)
-                  moved.push(
-                    `Home, ${key} ${what} at the top of the view, ${height} high: ${before} -> ${after}`,
-                  )
+          for (const key of groups) {
+            if (!(await putAtTop(key))) continue
+            for (const open of [false, true]) {
+              const [before, after, left] = await toggle(key, open)
+              // a page that got too short to hold it there ends at its foot
+              if (!open && left <= 1) {
+                await toggle(key, true)
+                break
               }
+              toggled += 1
+              if (Math.abs(after - before) > 1)
+                moved.push(
+                  `Home, ${key} ${open ? 'opened' : 'shut'} at the top of the view: ${before} -> ${after}`,
+                )
             }
           }
           assert.ok(toggled >= 2, 'no group could be shut and opened at the top of the view')
+          // With less page left below than the group is high, its heading comes down by what is missing and no more: the page
+          // then ends at the foot of the view.
+          const [first = ''] = groups
+          assert.ok(await putAtTop(first))
+          await page.viewport(1280, 600 + (await page.eval<number>(LEFT)) - 40)
+          await sleep(100)
+          assert.ok(await putAtTop(first))
+          const [from, to, left] = await toggle(first, false)
+          assert.ok(to > from + 1, `${first} was not high enough to make the page too short`)
+          if (left > 1)
+            moved.push(
+              `Home, ${first} shut with too little page left: ${from} -> ${to}, ${left} too far`,
+            )
           // A waiting pull request goes up to those under review: the rows after it keep their places on Home.
           await page.viewport(1280, 600)
           await show(page, '#/')
