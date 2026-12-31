@@ -87,6 +87,19 @@ export function namesAcceptedRisk(
 export const ACCEPTED_RISK_SENTENCE =
   'PRowlet did not ask for changes because the description says a serious risk is accepted, so that is your call.'
 
+/** What the owner is told when the second check alone kept a request from being made. */
+export const SECOND_CHECK_REFUSED_SENTENCE =
+  'PRowlet did not ask for changes because a second check did not agree, so that is your call.'
+export const SECOND_CHECK_UNFINISHED_SENTENCE =
+  'PRowlet did not ask for changes because a second check did not finish, so that is your call.'
+
+/** Every sentence that says why one thing alone kept a request from being made. */
+export const NOT_ASKED_SENTENCES: readonly string[] = [
+  ACCEPTED_RISK_SENTENCE,
+  SECOND_CHECK_REFUSED_SENTENCE,
+  SECOND_CHECK_UNFINISHED_SENTENCE,
+]
+
 /** What a finding is about: a security finding first (by category or lens, whatever pass found it), then an intent finding, then the rest. */
 export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>): FindingKind {
   if (isSecurityFinding(finding.category, finding.lens)) return 'security'
@@ -96,11 +109,8 @@ export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>):
 const rank = (severity: string): number =>
   SEVERITIES.findIndex((candidate) => candidate === severity)
 
-/** The second sentences the owner is told when the second check alone kept a request from being made. */
-export const SECOND_CHECK_REFUSED_SENTENCE =
-  'PRowlet did not ask for changes because a second check did not agree, so that is your call.'
-export const SECOND_CHECK_UNFINISHED_SENTENCE =
-  'PRowlet did not ask for changes because a second check did not finish, so that is your call.'
+/** A finding the second check is to judge, and the severity it must still give it for the two checks to agree. */
+export type AskingFinding = { id: string; level: Exclude<RequestLevel, 'never'> }
 
 /** Whether this one finding asks for changes under these levels, on one check. */
 export function asksForChanges(finding: Candidate, levels: RequestLevels): boolean {

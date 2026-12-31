@@ -5116,3 +5116,184 @@ describe('the tie-break settings reach the panel through the scheduler’s optio
     assert.equal(options.lensesDisagree, 'hold')
   })
 })
+
+describe('runPanel: the second check before a request for changes', () => {
+  const FIRST_REASON = 'the first reason nobody else is told'
+  const answer = (over: Record<string, unknown> = {}, reads: string[] = ['src/a.ts']): string =>
+    built(
+      JSON.stringify({
+        verdicts: [
+          {
+            id: 'F1',
+            verdict: 'confirmed',
+            rests_on: 'code',
+            reason: 'traced',
+            must_fix: true,
+            must_fix_kind: 'other',
+            must_fix_why: 'it breaks',
+            ...over,
+          },
+        ],
+      }),
+      0.1,
+      reads,
+    )
+  const first = [major, normal, agree, answer({ reason: FIRST_REASON })]
+  const asking = async () => [{ id: 'F1', level: 'major' as const }]
+  const withHook = (over: Partial<PanelOptions> = {}): PanelOptions => ({
+    ...DEFAULT_PANEL_OPTIONS,
+    wouldRequest: asking,
+    ...over,
+  })
+
+  /** Everything of a result but what the second check is allowed to add. */
+  const rest = (panel: PanelResult): unknown => ({
+    ...panel,
+    secondCheck: undefined,
+    passRecords: undefined,
+    passes: undefined,
+    costUsd: undefined,
+    lenses: panel.lenses.filter((one) => one.lens !== 'second-check'),
+    blocking: panel.blocking.map((finding) => {
+      const copy = { ...finding }
+      delete copy.confirmedTwice
+      return copy
+    }),
+  })
+
+  const decisionOf = (panel: PanelResult): unknown => {
+    const made = panelVerdict(panel)
+    assert.ok(made.ok)
+    return [made.verdict, made.findings]
+  }
+
+  const baseline = async (): Promise<PanelResult> =>
+    panelOf(await runPanel(setup(first).deps, request))
+
+  it('marks a finding both checks agree on, on the tie-break model, from the same prompt', async () => {
+    const { deps, calls, left } = setup([...first, answer()])
+    const panel = panelOf(await runPanel(deps, request, withHook()))
+    assert.equal(panel.blocking[0]?.confirmedTwice, true)
+    assert.equal(panel.secondCheck, 'done')
+    assert.equal(left(), 0)
+    assert.equal(stdinOf(calls[4]), stdinOf(calls[3]), 'it is told nothing of the first answer')
+    assert.doesNotMatch(stdinOf(calls[4]), new RegExp(FIRST_REASON))
+    assert.ok(calls[4]?.args.includes('opus'))
+    assert.ok(calls[4]?.args.includes('xhigh'))
+    assert.deepEqual(panel.passRecords.at(-1)?.pass, 'second-check')
+    assert.deepEqual(panel.lenses.at(-1)?.lens, 'second-check')
+    assert.deepEqual(rest(panel), rest(await baseline()))
+    assert.deepEqual(inconsistencies(panel), [])
+  })
+
+  const NOT_AGREED: [string, string][] = [
+    ['refuted', answer({ verdict: 'refuted' })],
+    ['unsure', answer({ verdict: 'unsure' })],
+    ['minor', answer({ verdict: 'confirmed_with_corrections', severity: 'minor' })],
+    ['can follow', answer({ must_fix: false, must_fix_kind: 'none' })],
+    ['nobody answered must fix', answer({ must_fix: 'perhaps' })],
+    ['the file not opened', answer({}, [])],
+    ['no reason', answer({ reason: ' ' })],
+    ['not by code', answer({ rests_on: 'outside' })],
+    ['no answer for it', built('{"verdicts":[]}', 0.1, ['src/a.ts'])],
+    ['an answer that cannot be read', built('not json', 0.1, ['src/a.ts'])],
+    ['a pass that failed', fixture('prompt-as-file')],
+  ]
+  for (const [name, reply] of NOT_AGREED) {
+    it(`gives no mark for ${name}, and changes nothing else`, async () => {
+      const { deps, left } = setup([...first, reply])
+      const panel = panelOf(await runPanel(deps, request, withHook()))
+      assert.equal(left(), 0)
+      assert.equal(panel.blocking[0]?.confirmedTwice, undefined)
+      const before = await baseline()
+      assert.deepEqual(rest(panel), rest(before))
+      assert.deepEqual(decisionOf(panel), decisionOf(before))
+    })
+  }
+
+  it('gives no mark when it runs out of time', async () => {
+    const { deps } = setup([...first, { stdout: '', over: { timedOut: true } }])
+    const panel = panelOf(await runPanel(deps, request, withHook()))
+    assert.equal(panel.secondCheck, 'failed')
+    assert.equal(panel.blocking[0]?.confirmedTwice, undefined)
+  })
+
+  /** Something that turns out once the panel has finished and asks whether a request would be made. */
+  const onceAsked = () => {
+    const state = { asked: false }
+    return {
+      state,
+      wouldRequest: async () => {
+        state.asked = true
+        return asking()
+      },
+    }
+  }
+
+  it('does not run without money left, or on a head that moved', async () => {
+    const full = await baseline()
+    const broke = setup(first)
+    const spent = panelOf(
+      await runPanel(broke.deps, request, withHook({ totalBudgetUsd: full.costUsd + 0.005 })),
+    )
+    assert.equal(broke.calls.length, 4)
+    assert.equal(spent.secondCheck, 'failed')
+    const hook = onceAsked()
+    const moved = setup(first)
+    const panel = panelOf(
+      await runPanel(
+        moved.deps,
+        request,
+        withHook({
+          wouldRequest: hook.wouldRequest,
+          headMoved: async () => (hook.state.asked ? 'd'.repeat(40) : null),
+        }),
+      ),
+    )
+    assert.equal(moved.calls.length, 4)
+    assert.equal(panel.secondCheck, 'failed')
+  })
+
+  for (const end of ['closed', 'merged'] as const) {
+    it(`does not run for a ${end} pull request`, async () => {
+      const hook = onceAsked()
+      const run = setup(first)
+      const panel = panelOf(
+        await runPanel(
+          run.deps,
+          request,
+          withHook({
+            wouldRequest: hook.wouldRequest,
+            pullEnded: async () => (hook.state.asked ? end : null),
+          }),
+        ),
+      )
+      assert.equal(run.calls.length, 4)
+      assert.equal(panel.secondCheck, undefined)
+    })
+  }
+
+  it('runs no pass where no request would be made', async () => {
+    const { deps, calls } = setup(first)
+    const panel = panelOf(await runPanel(deps, request, withHook({ wouldRequest: async () => [] })))
+    assert.equal(calls.length, 4)
+    assert.equal(panel.secondCheck, undefined)
+    assert.deepEqual(rest(panel), rest(await baseline()))
+  })
+
+  it('does not even ask where nothing confirmed must be fixed', async () => {
+    let asked = 0
+    const { deps } = setup([major, normal, agree, answer({ must_fix: false })])
+    await runPanel(
+      deps,
+      request,
+      withHook({
+        wouldRequest: async () => {
+          asked++
+          return []
+        },
+      }),
+    )
+    assert.equal(asked, 0)
+  })
+})

@@ -73,6 +73,7 @@ import {
   publishStep,
   stepEvents,
   wouldApprove,
+  wouldRequest,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { timedThreadRead } from './threadReads.js'
@@ -258,6 +259,9 @@ export function unfinishedNote(lenses: readonly NotedLens[]): string {
       : '') +
     (failed('tiebreak')
       ? '; the tie-break reading did not finish, so the findings the readings rated differently stayed split'
+      : '') +
+    (failed('second-check')
+      ? '; the second check did not finish, so no request for changes rests on what it was asked about'
       : '') +
     (failed('followup')
       ? '; the follow-up reading did not finish, so every earlier finding stayed open'
@@ -1266,6 +1270,26 @@ export async function claimAndReview(
           repoSettings.approve &&
           repoSettings.publish === 'post' &&
           job.commentOnly === undefined,
+        wouldRequest: (look) =>
+          wouldRequest({
+            job,
+            clock,
+            ...look,
+            ...decisionFacts(),
+            approval: approvalStepInput(
+              store,
+              deps.config,
+              target,
+              () => clock.now(),
+              context.ports.approvalSwitchOverride,
+            ),
+            gates: {
+              ownerSwitchNow: () => requestChangesOn(store.getState()),
+              live: () => store.liveChangeRequest(target.repo, job.number),
+              stuck: () => store.hasStuckChangeRequest(target.repo),
+              dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
+            },
+          }),
         // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
         wouldApprove: (look) =>
           wouldApprove({

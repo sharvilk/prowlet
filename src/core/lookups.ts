@@ -45,6 +45,7 @@ const PASS_TOOLS: Partial<Record<PassName, readonly LookupTool[]>> = {
   lighter: LOOKUP_TOOLS,
   across: LOOKUP_TOOLS,
   verifier: HISTORY_ONLY,
+  'second-check': HISTORY_ONLY,
 }
 
 export const passTools = (pass: PassName): readonly LookupTool[] => PASS_TOOLS[pass] ?? []

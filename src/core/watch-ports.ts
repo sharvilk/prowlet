@@ -198,6 +198,8 @@ export type KeptFinding = {
   mustFix?: { must: boolean; why: string; at?: { head: string; text?: string } } | null
   /** The title or description named this risk as accepted when the finding was last asked about; see `Finding`. */
   acceptedInText?: { text: string }
+  /** The second check before a request for changes agreed, in this review. A later review does not read it. */
+  confirmedTwice?: true
   /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which holds an approval, there and in a later review, only where the repository sets `lowered_holds_approval = true`. A nit with no such field comes from an older record and is read as lowered. */
   lowered?: boolean
   /** Set when other lenses reported on overlapping lines of the same path: the group's id, shared by every member. Posting folds only the members of a group that the examiner linked as one problem; the record keeps every finding. */

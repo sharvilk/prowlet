@@ -6,11 +6,16 @@ import { describe, it } from 'node:test'
 
 import {
   DEFAULT_REQUEST_LEVELS,
+  SECOND_CHECK_REFUSED_SENTENCE,
+  SECOND_CHECK_UNFINISHED_SENTENCE,
   asksForChanges,
   mayBeRequested,
 } from '../../src/core/changeRequest.js'
+import { earlierFindingsOf } from '../../src/core/earlierFindings.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { wouldRequest } from '../../src/core/publishStep.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
-import { blocker, build, outcomeOf } from '../publishStepRig.js'
+import { JOB, NOW, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
 import type { PanelRun } from '../panelFixtures.js'
@@ -88,6 +93,39 @@ describe('the rule', () => {
   })
 })
 
+describe('the record', () => {
+  const recorded = (outcome: PanelRun) =>
+    buildReviewRecord({
+      job: JOB,
+      panel: outcome.panel,
+      passUsage: [],
+      step: {},
+      foldDuplicates: true,
+      now: NOW,
+    }).findings
+
+  it('keeps the mark with the finding of the review that was given it', () => {
+    const marked = outcomeOf({ kept: [blocker()] })
+    assert.equal(recorded(marked)[0]?.confirmedTwice, true)
+    assert.equal(recorded(unmarked(marked))[0]?.confirmedTwice, undefined)
+  })
+
+  it('does not carry it to a later review', () => {
+    const run = outcomeOf({ kept: [blocker()] })
+    const record = buildReviewRecord({
+      job: JOB,
+      panel: run.panel,
+      passUsage: [],
+      step: {},
+      foldDuplicates: true,
+      now: NOW,
+    })
+    const [carried] = earlierFindingsOf(record)
+    assert.ok(carried !== undefined)
+    assert.equal('confirmedTwice' in carried, false)
+  })
+})
+
 describe('a request that stands goes by one check', () => {
   it('is not taken back while a new serious problem nobody checked twice asks for changes', async () => {
     const t = build({
@@ -152,5 +190,89 @@ describe('making a request', () => {
     assert.equal(t.requestLogs[0]?.findingKeys.length, 1)
     assert.match(t.requestLogs[0]?.findingKeys[0] ?? '', /agreed twice/)
     assert.match(t.w.changed()[0]?.body ?? '', /agreed once/)
+  })
+})
+
+describe('the owner is told when the second check is the only reason there is no request', () => {
+  const run = async (secondCheck: 'done' | 'failed' | undefined, over: Setup = {}) => {
+    const outcome = unmarked(outcomeOf({ kept: [blocker()] }))
+    const t = build({
+      ...ASKING,
+      outcome: {
+        ...outcome,
+        panel: { ...outcome.panel, ...(secondCheck === undefined ? {} : { secondCheck }) },
+      },
+      ...over,
+    })
+    const step = await t.step()
+    return { step, body: t.w.commented()[0]?.body ?? '' }
+  }
+
+  for (const [state, sentence] of [
+    ['done', SECOND_CHECK_REFUSED_SENTENCE],
+    ['failed', SECOND_CHECK_UNFINISHED_SENTENCE],
+  ] as const) {
+    it(`says it in the notice and the log, not on GitHub (${state})`, async () => {
+      const { step, body } = await run(state)
+      assert.ok(step.notification?.summary?.includes(sentence), step.notification?.summary ?? '')
+      assert.ok(step.note.includes(sentence.slice(0, -1)), step.note)
+      assert.doesNotMatch(body, /second check/)
+    })
+  }
+
+  it('says nothing where no check ran, or where something else stops the request too', async () => {
+    for (const given of [
+      await run(undefined),
+      await run('done', { requestSwitchLater: false }),
+      await run('done', { ownerDismissed: true }),
+    ]) {
+      assert.doesNotMatch(given.step.notification?.summary ?? '', /second check/)
+    }
+  })
+})
+
+describe('when a second check is paid for', () => {
+  const ask = async (over: Setup = {}) => {
+    const t = build({
+      ...ASKING,
+      requestRow: null,
+      outcome: unmarked(outcomeOf({ kept: [blocker()] })),
+      ...over,
+    })
+    const { requests } = t.input
+    assert.ok(requests !== undefined)
+    return wouldRequest({ ...t.input, gates: requests })
+  }
+
+  it('where this review could make a request: the findings that ask, each with its level', async () => {
+    assert.deepEqual(await ask(), [{ id: 'b1', level: 'blocker' }])
+  })
+
+  const NEVER: [string, Setup][] = [
+    ['not opted in', { requestChanges: false, requestsEnabled: false }],
+    ['not posting', { publish: 'draft' }],
+    ['the owner’s switch off', { requestSwitch: false }],
+    ['the switch turned off since', { requestSwitchLater: false }],
+    ['a request standing', { requestRow: ROW }],
+    ['a request stuck', { requestStuck: true }],
+    ['one the owner dismissed', { ownerDismissed: true }],
+    ['the owner’s own pull request', { login: JOB.author }],
+    ['nothing that asks', { outcome: outcomeOf({ kept: [nit()] }) }],
+  ]
+  for (const [name, over] of NEVER) {
+    it(`not where ${name}`, async () => {
+      assert.deepEqual(await ask(over), [])
+    })
+  }
+
+  it('where a state cannot be read, since the last look decides', async () => {
+    for (const over of [
+      { requestStuck: 'throws' },
+      { ownerDismissed: 'throws' },
+      { requestSwitchLater: 'throws' },
+      { pull: 'throws' },
+    ] satisfies Setup[]) {
+      assert.equal((await ask(over)).length, 1, JSON.stringify(over))
+    }
   })
 })

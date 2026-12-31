@@ -99,6 +99,7 @@ export const PASS_WORDS = {
   cross: 'Cross-exam',
   verifier: 'Verifier',
   tiebreak: 'Tie-break',
+  'second-check': 'Second check',
   reading: 'Reading',
   'deep-trace': 'Deep trace',
 }

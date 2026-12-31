@@ -108,6 +108,8 @@ function keptFinding(
                   ...(finding.mustFix.at === undefined ? {} : { at: finding.mustFix.at }),
                 },
         }),
+    // for this review only: a later one asks again
+    ...(finding.confirmedTwice === true ? { confirmedTwice: true as const } : {}),
     ...(finding.acceptedInText === undefined
       ? {}
       : { acceptedInText: { text: finding.acceptedInText.text } }),

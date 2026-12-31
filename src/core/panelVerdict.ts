@@ -529,7 +529,10 @@ export function panelVerdict(
         panel.coverage.grepCalls === 0 &&
         panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
-      lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
+      // the second check is no reading of the change: nothing posted says it ran
+      lensesRan: panel.lenses
+        .filter((lens) => lens.ran && lens.lens !== 'second-check')
+        .map((lens) => lens.lens),
       ...unfinishedListsOf(panel),
       ...(readLightly(panel) ? { lightRead: true } : {}),
       ...(panel.deepTrace === 'failed' ? { unfinishedRead: true } : {}),

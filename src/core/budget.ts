@@ -25,6 +25,7 @@ export type PassName =
   | 'cross'
   | 'verifier'
   | 'tiebreak'
+  | 'second-check'
   | 'reading'
   | 'diagnosis'
   | 'lighter'
@@ -43,6 +44,7 @@ export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   cross: 1.5,
   verifier: 2,
   tiebreak: 2,
+  'second-check': 2,
   reading: 1,
   diagnosis: 1,
   lighter: 2,
