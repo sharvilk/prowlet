@@ -5248,6 +5248,19 @@ describe('runPanel: the second check before a request for changes', () => {
     })
   }
 
+  for (const [name, kind] of [
+    ['usage-limit', 'usage-limit'],
+    ['forbidden-tool', 'forbidden-tool'],
+  ] as const) {
+    it(`ends the review on a ${name} inside it, as inside the second trace`, async () => {
+      const { deps } = setup([...first, fixture(name)])
+      const result = await runPanel(deps, request, withHook())
+      assert.ok(!result.ok)
+      assert.equal(result.stage, 'second-check')
+      assert.equal(result.failure.kind, kind)
+    })
+  }
+
   it('gives no mark when it runs out of time', async () => {
     const { deps } = setup([...first, { stdout: '', over: { timedOut: true } }])
     const panel = panelOf(await runPanel(deps, request, withHook()))

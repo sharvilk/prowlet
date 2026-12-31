@@ -302,6 +302,8 @@ export type BootOptions = {
     signal: AbortSignal | undefined
     /** Whether the reviewer was told the repository approves, so that a second reading may be worth paying for. */
     approvingRepository: boolean | undefined
+    /** The turn's answer to which findings the second check is to judge. */
+    wouldRequest: PanelOptions['wouldRequest']
   }) => PanelReviewResult | Promise<PanelReviewResult>
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
@@ -405,6 +407,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
           number: job.number,
           standAside: options.standAside,
           approvingRepository: options.approvingRepository,
+          wouldRequest: options.wouldRequest,
           keptPasses: options.keptPasses,
           signal,
         }),

@@ -2,7 +2,8 @@
 // and the result is published over a scripted GitHub.
 
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { rmSync } from 'node:fs'
+import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { SECOND_CHECK_REFUSED_SENTENCE } from '../../src/core/changeRequest.js'
 import { KEPT_PASSES } from '../../src/core/keptPasses.js'
@@ -11,8 +12,11 @@ import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { wouldRequest } from '../../src/core/publishStep.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
+import { MIN, REQUESTS, T0, boot, enqueue, newFolder, world } from '../crashRig.js'
+import type { BootOptions, World } from '../crashRig.js'
 import { plainFile } from '../fakes.js'
-import { SMALL_DIFF } from '../findingFixtures.js'
+import { SMALL_DIFF, finding } from '../findingFixtures.js'
+import { atHead, panelReview } from '../panelFixtures.js'
 import { HEAD, build } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
@@ -161,5 +165,90 @@ describe('a review that would ask for changes', () => {
 
   it('never takes the second check from a kept pass', () => {
     assert.equal(KEPT_PASSES.has('second-check'), false)
+  })
+})
+
+/** The same through a whole turn of the service: the turn hands the panel the hook, over its own ledger and settings. */
+describe('a whole turn', () => {
+  const A = finding('A', { severity: 'blocker', title: 'A loses data', line: 11 })
+  const B = finding('B', { severity: 'blocker', title: 'B breaks login', line: 12 })
+  let folder: string
+  let w: World
+  beforeEach(() => {
+    folder = newFolder()
+    w = world(folder)
+  })
+  afterEach(() => {
+    for (const store of w.opened) {
+      try {
+        store.close()
+      } catch {
+        // already closed
+      }
+    }
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  /** A reviewer that does what the panel does with the hook: it asks, and marks what the second check agrees on. */
+  const reviewer = (agree: string[], asked: string[][]): NonNullable<BootOptions['reviewer']> => {
+    return async ({ earlier, wouldRequest }) => {
+      const still = earlier.length === 0 ? [A, B] : [B]
+      const spec = panelReview({
+        kept: still,
+        ...(earlier.length === 0
+          ? {}
+          : {
+              earlier: {
+                entries: earlier.map((one) => ({
+                  key: one.key,
+                  title: one.title,
+                  path: one.path,
+                  severity: 'blocker' as const,
+                  status: one.title === B.title ? ('still' as const) : ('fixed' as const),
+                  cited: `${one.path}:1`,
+                })),
+              },
+              lenses: ['correctness', 'intent', 'followup' as never],
+            }),
+      })
+      // the panel answers for the commit it read
+      const run = atHead(w.state.head, spec)
+      assert.ok(run.ok)
+      for (const one of run.panel.blocking) delete one.confirmedTwice
+      const wanted = (await wouldRequest?.({ panel: run.panel, diff: run.diff })) ?? []
+      const ids = new Set(wanted.map((one) => one.id))
+      const judged = run.panel.blocking.filter((one) => ids.has(one.id))
+      asked.push(judged.map((one) => one.title))
+      for (const one of judged) {
+        if (agree.includes(one.title)) one.confirmedTwice = true
+        else one.secondAnswer = 'refused'
+      }
+      if (judged.length > 0) run.panel.secondCheck = 'done'
+      return run
+    }
+  }
+
+  it('asks on what both checks agreed, and takes it back when only what one refused is left', async () => {
+    const asked: string[][] = []
+    const seed = await boot(w, {})
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    const first = await boot(w, { reviewer: reviewer([A.title], asked) })
+    await first.start(REQUESTS, 2)
+    assert.deepEqual(asked, [[A.title, B.title]])
+    assert.deepEqual(
+      w.reviews.map((one) => one.state),
+      ['CHANGES_REQUESTED'],
+    )
+
+    w.state.head = 'd'.repeat(40)
+    w.clock.set(w.clock.now() + 60 * MIN)
+    const next = await boot(w, { reviewer: reviewer([], asked), advance: () => 6 * MIN })
+    await next.start(REQUESTS, 12)
+    assert.deepEqual(asked.slice(1), [[B.title]])
+    assert.deepEqual(
+      w.reviews.map((one) => one.state),
+      ['DISMISSED', 'COMMENTED'],
+    )
   })
 })

@@ -12,6 +12,7 @@ import {
   entryAsks,
   kindOf,
   asksForChanges,
+  stillRequests,
 } from '../../src/core/changeRequest.js'
 import type { Candidate, FindingKind, RequestLevels } from '../../src/core/changeRequest.js'
 import { CATEGORIES, SEVERITIES } from '../../src/core/findings.js'
@@ -467,5 +468,27 @@ describe('the verdict names the entries that may ask for changes', () => {
     const v = panelVerdict(panel, { requestLevels: DEFAULT_REQUEST_LEVELS })
     assert.ok(v.ok)
     assert.deepEqual(v.findings.requesting, ['F1'])
+  })
+})
+
+describe('the last look at a folded entry', () => {
+  const agreed = cand({ id: 'F2', confirmedTwice: true })
+  const findings = new Map([cand(), agreed].map((one) => [one.id, one]))
+  const look = (covered: string[]): boolean =>
+    stillRequests({
+      entries: ['F1'],
+      members: () => ['F2'],
+      findings,
+      levels: DEFAULT_REQUEST_LEVELS,
+      covered: (one) => covered.includes(one.id),
+    })
+
+  it('rests on the member both checks agreed on', () => {
+    assert.equal(look([]), true)
+    assert.equal(look(['F1']), true)
+  })
+
+  it('says no once that member is dismissed, though the entry still asks on one check', () => {
+    assert.equal(look(['F2']), false)
   })
 })
