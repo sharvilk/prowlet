@@ -2496,6 +2496,8 @@ answers must agree before one is made.
  it adds these two fields only: no verdict, severity, text, `mustFix`, approval or listed finding changes
 ```
 
+As from any pass, a forbidden tool it asks for still hands the review to the owner.
+
 **What keeps a standing request** (`holdsRequest`, the one rule the take-back on a review, `asksInRecord` and so the
 owner's dismissal use): a finding that asks on one check and was not `refused`. So a request is never let go because a
 check was missing, failed or gave nothing usable, and never stays for a problem a second check of that review did not
@@ -2511,12 +2513,14 @@ never carried.
 `wouldRequest` (`publishStep.ts`) answers with the decision the step publishes by, taking every asking finding as
 agreed. It names nothing unless the repository posts and asks for changes, the owner's switch is on, the review is not
 limited to comments, the pull request is not the owner's own, no request of PRowlet's stands (see below for one that
-does) or is stuck, the owner dismissed none, and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
+does) or is stuck, the owner dismissed none, no review of the owner's own stands on the commit (the request's last look
+asks the same), and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
 a yes: the check is harmless to pay for and the last look decides. A commit list that cannot be read is such a case too.
 
 Where the ledger or the switch bars the request (the owner dismissed the last one, one is stuck, the switch went off), no
 pass runs, and the owner is still told that reason as "Not requested because: ..." (or the dismissed sentence): the
-request's last look is taken as if the findings had been agreed, and only those three answers of it are passed on.
+request's last look is taken as if the findings had been agreed, and only those answers of it, and that the owner's own
+review stands, are passed on.
 
 The pass is not run for a merged or closed pull request, with less money left than the smallest pass gets, or when the
 head moved. In the last two cases, and when it fails, times out or cannot be read, `PanelResult.secondCheck` is `failed`

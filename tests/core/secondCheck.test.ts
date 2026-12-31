@@ -14,17 +14,23 @@ import {
 } from '../../src/core/changeRequest.js'
 import { asksInRecord } from '../../src/core/changeRequests.js'
 import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
+import { unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { pullDetail } from '../../src/core/pullDetail.js'
 import {
   NOT_REQUESTED_SUMMARIES,
   REQUEST_DISMISSED_SENTENCE,
   wouldRequest,
 } from '../../src/core/publishStep.js'
 import { REQUEST_NOT_MADE_PREFIX } from '../../src/core/notifications.js'
-import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
+import type {
+  StoredChangeRequest,
+  StoredDismissal,
+  StoredReviewRecord,
+} from '../../src/core/watch-ports.js'
 import { HEAD, JOB, NOW, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
-import { sha } from '../fixtures/github.js'
+import { OWNER, sha } from '../fixtures/github.js'
 import type { PanelRun } from '../panelFixtures.js'
 
 /** The run as it is when the second check agreed on none of the named findings (all of them by default). */
@@ -504,4 +510,91 @@ describe('the owner is told what bars a request, without a second check', () => 
       assert.ok(!summary.includes(sentence), summary)
     })
   }
+})
+
+describe('what is said of the pass', () => {
+  const failed = (): PanelRun => {
+    const run = unmarked(outcomeOf({ kept: [blocker()] }))
+    return {
+      ...run,
+      panel: {
+        ...run.panel,
+        secondCheck: 'failed',
+        lenses: [...run.panel.lenses, { lens: 'second-check', ran: false, why: 'did not finish' }],
+      },
+    }
+  }
+
+  it('says in the log once that it did not finish', async () => {
+    const outcome = failed()
+    const t = build({ ...ASKING, outcome })
+    const step = await t.step()
+    assert.ok(step.notification?.summary?.includes(SECOND_CHECK_UNFINISHED_SENTENCE))
+    const line = `${step.note}${unfinishedNote(outcome.panel.lenses)}`
+    assert.equal(line.split('did not finish').length - 1, 1, line)
+  })
+
+  it('still says it where no pass began, so nothing else does', async () => {
+    const run = unmarked(outcomeOf({ kept: [blocker()] }))
+    const t = build({
+      ...ASKING,
+      outcome: { ...run, panel: { ...run.panel, secondCheck: 'failed' } },
+    })
+    assert.match((await t.step()).note, /second check did not finish/)
+  })
+
+  it('says on the page how many findings it agreed on', () => {
+    const run = outcomeOf({ kept: [blocker('b1'), { ...blocker('b2'), title: 'two' }] })
+    const panel = unmarked(run, (id) => id === 'b2').panel
+    const record = buildReviewRecord({
+      job: JOB,
+      panel: {
+        ...panel,
+        lenses: [
+          ...panel.lenses,
+          { lens: 'second-check', ran: true, findings: 2, costUsd: 0.1, readCalls: 1 },
+        ],
+      },
+      passUsage: [],
+      step: {},
+      foldDuplicates: true,
+      now: NOW,
+    })
+    const usage = [
+      {
+        jobId: JOB.jobId,
+        attempt: 1,
+        pass: 'second-check',
+        durationMs: 1,
+        costUsd: 0.1,
+      },
+    ] as unknown as Parameters<typeof pullDetail>[0]['usage']
+    const shown = pullDetail({ record: record as unknown as StoredReviewRecord, usage })
+    const pass = shown?.passes.find((one) => one.pass === 'second-check')
+    assert.equal(pass?.result, 'agreed on 1 of 2')
+  })
+})
+
+describe('where the owner’s own review already stands on the commit', () => {
+  const OWN = {
+    reviews: [
+      {
+        id: 77,
+        state: 'CHANGES_REQUESTED',
+        user: { login: OWNER },
+        body: 'mine',
+        commit_id: HEAD,
+        submitted_at: new Date(1).toISOString(),
+      },
+    ],
+  }
+
+  it('pays for no second check, and the owner is still told why nothing was requested', async () => {
+    const t = build({ ...ASKING, ...OWN, outcome: unmarked(outcomeOf({ kept: [blocker()] })) })
+    const { requests } = t.input
+    assert.ok(requests !== undefined)
+    assert.deepEqual(await wouldRequest({ ...t.input, gates: requests }), [])
+    const summary = (await t.step()).notification?.summary ?? ''
+    assert.ok(summary.includes(NOT_REQUESTED_SUMMARIES.own_review), summary)
+  })
 })

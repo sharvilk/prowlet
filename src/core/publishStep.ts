@@ -732,8 +732,13 @@ function ledgerBar(requests: RequestGates): NotRequestedWhy | null {
   }
 }
 
-/** What the ledger or the owner's switch says when it, and nothing about the review, bars a new request. */
-const BARS = ['owner_switch_off', 'request_refused_before', 'owner_dismissed_request'] as const
+/** What bars a new request whatever the review found: the owner's switch, the ledger, the owner's own review. */
+const BARS = [
+  'owner_switch_off',
+  'request_refused_before',
+  'owner_dismissed_request',
+  'own_review',
+] as const
 type Bar = (typeof BARS)[number]
 const isBar = (why: NotRequestedWhy): why is Bar => BARS.some((bar) => bar === why)
 
@@ -838,7 +843,10 @@ export async function wouldRequest(
       // what stands was asked of the gates above
       requests: { ...requests, live: () => null },
     })
-    return unreadFacts(p.decision) || p.decision.kind === 'request-changes' ? asking : []
+    if (!unreadFacts(p.decision) && p.decision.kind !== 'request-changes') return []
+    const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+    // the last look would hold the request for the owner's own review, so nothing is paid for it
+    return (await ownWords(input, repo, false))?.why === 'own_review' ? [] : asking
   } catch {
     return asking
   }
@@ -2299,6 +2307,10 @@ export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull req
 /** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
 const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
 
+const saidByThePass = (input: PublishStepInput, sentence: string): boolean =>
+  sentence === SECOND_CHECK_UNFINISHED_SENTENCE &&
+  input.panel.lenses.some((lens) => lens.lens === 'second-check' && !lens.ran)
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
@@ -2384,7 +2396,11 @@ function posted(
           }
         : {},
     ),
-    note: notAsked === '' ? note : `${note}; ${notAsked.slice(0, -1)}`,
+    // a pass that did not finish says so itself in the history line
+    note:
+      notAsked === '' || saidByThePass(input, notAsked)
+        ? note
+        : `${note}; ${notAsked.slice(0, -1)}`,
     events: [],
     reviewId,
   }
