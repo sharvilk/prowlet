@@ -10,6 +10,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A request for changes needs two separate checks to agree. When a review would ask for changes, one more pass checks
+  those findings again, and only what both confirm is asked for. Otherwise the review is a Comment and you are told why.
+  A request that already stands no longer goes on for a problem only one check confirmed: when that is all that is left,
+  the second check runs on it, and one that did not finish lets nothing go. The words that take a
+  request back name the problems it rested on.
+
 ## [0.1.0-beta.32] - 2026-12-30
 
 ### Changed
