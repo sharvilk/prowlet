@@ -290,7 +290,7 @@ describe('a request that stands because the second reading did not finish', () =
   const setup: Setup = { publish: 'post', approve: true, requestChanges: true, requestRow: ROW }
   const budget = { setting: 'review_budget_usd' as const, leftUsd: 1, totalUsd: 5 }
   const STILL =
-    'The request for changes still stands until a review finishes the second, deeper reading and finds none of its problems and nothing new at its level'
+    'The request for changes still stands until a review finishes the second, deeper reading, finds none of its problems, and a second check rules out whatever else it finds at its level'
 
   it('is said on the Comment and in the notice, with what ends it', async () => {
     const t = build({ ...setup, outcome: { ...FIXED, panel: failed } })

@@ -1281,7 +1281,7 @@ export const RECENT_PASS_MS = 10 * 60_000
  * first clone and two fetches), the time limits of the panel's longest run (the trace, four lens passes, the
  * top-up, the follow-up check and the verifier with a second try each, the cross-examination, the tie-break, the
  * small read pass, and the second trace before an approval with its own cross-examination, verifier (with its second
- * try) and tie-break), and a margin. The review runner's two local diff calls (the diff
+ * try) and tie-break, and the second check before a request for changes), and a margin. The review runner's two local diff calls (the diff
  * and the changed-file list, 2 minutes each at their limit) take 4 of the margin's 10 minutes, and
  * the GitHub reads (the pull request, then up to three pages of its commits: 4 requests of 30 seconds
  * at their limit, each tried again once after 2 seconds, so about 4 minutes) take another 4.
@@ -1298,6 +1298,8 @@ export function reviewLimitMs(timeouts: Timeouts): number {
     // the follow-up check and the verifier each have a second try
     4 * timeouts.verifyMs +
     timeouts.tiebreakMs +
+    // the second check before a request for changes
+    timeouts.verifyMs +
     TOPUP_MAX_ASKS * READ_PASS_TIMEOUT_MS +
     // the second reading before an approval: the trace again, then the checks of what it found
     timeouts.traceMs +

@@ -46,7 +46,7 @@ describe('which pass gets which tool', () => {
     for (const pass of Object.keys(PASS_WEIGHTS) as PassName[]) {
       const want = all.includes(pass)
         ? [...LOOKUP_TOOLS]
-        : pass === 'verifier'
+        : pass === 'verifier' || pass === 'second-check'
           ? ['git_log', 'git_blame']
           : []
       assert.deepEqual(passTools(pass), want, pass)

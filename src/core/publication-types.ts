@@ -38,6 +38,11 @@ export type ReviewVerdict = {
    */
   requesting?: number
   /**
+   * Of `requesting`, the entries a request may be made for: a second, separate check agreed. Only making a request
+   * reads it; keeping one and approval go by `requesting`. Absent counts as none; it is never more than `blocking`.
+   */
+  requestable?: number
+  /**
    * Findings above a nit that the verifier dropped (refuted) and that are not questions: shown
    * in a draft, never posted in a Comment.
    */

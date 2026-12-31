@@ -86,7 +86,7 @@ const asPanelFinding = (
 ): PanelFinding => ({
   // a real verifier answers for what it confirms above a minor; a fixture that means "no answer" removes it afterwards
   ...(verdict === 'confirmed' && (f.severity === 'major' || f.severity === 'blocker')
-    ? { mustFix: MUST }
+    ? { mustFix: MUST, confirmedTwice: true as const }
     : {}),
   ...f,
   lens,

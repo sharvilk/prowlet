@@ -39,6 +39,7 @@ export type LensName =
   | 'top-up'
   | 'followup'
   | 'tiebreak'
+  | 'second-check'
   // the passes only a large pull request has
   | 'lighter'
   | 'skimmed'
@@ -317,6 +318,8 @@ export type DeepTraceBudget = {
 }
 
 export type PanelResult = {
+  /** The second check before a request for changes ran and answered (`done`) or did not (`failed`); absent: none was due. */
+  secondCheck?: 'done' | 'failed'
   /** Absent when the trace already read at the effort an approval needs, so there is no second reading. */
   deepTrace?: DeepTrace
   /**

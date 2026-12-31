@@ -147,8 +147,9 @@ async function evidenceOf(
       scanHeld:
         scanHeldAt(env.store.listReviewRecords(row.repo, row.number), pull.headSha) !== null,
     }
-    const own = takeBackWhy(standing) === 'owner_dismissed'
-    const later = standing.later === undefined ? {} : { later: true as const }
+    const why = takeBackWhy(standing)
+    const own = why === 'owner_dismissed'
+    const later = why === 'can_follow' ? { later: true as const } : {}
     if (!mayTakeBack(facts)) return { requesting: true, own, ...later }
     // nor on a commit that a review already on the pull request says the scan matched
     const seen = await findViewerReviews(env.http, row.repo, row.number, env.login, pull.headSha)

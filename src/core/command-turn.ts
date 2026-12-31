@@ -73,6 +73,7 @@ import {
   publishStep,
   stepEvents,
   wouldApprove,
+  wouldRequest,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { timedThreadRead } from './threadReads.js'
@@ -258,6 +259,9 @@ export function unfinishedNote(lenses: readonly NotedLens[]): string {
       : '') +
     (failed('tiebreak')
       ? '; the tie-break reading did not finish, so the findings the readings rated differently stayed split'
+      : '') +
+    (failed('second-check')
+      ? '; the second check did not finish, so what it was asked about stands as one check left it'
       : '') +
     (failed('followup')
       ? '; the follow-up reading did not finish, so every earlier finding stayed open'
@@ -1173,6 +1177,23 @@ export async function claimAndReview(
       ids: () => store.changeRequestIds(target.repo, job.number),
     },
   })
+  /** What taking a standing request back reads of the moment, for a review that set these findings aside. */
+  const takeBackFacts = (aside: PanelResult['dismissed']) => ({
+    dry,
+    pausedNow: () => pausedNow(store),
+    readPostSettings: () => postSettingsNow(state, target.repo),
+    ...((aside ?? []).length === 0
+      ? {}
+      : {
+          dismissalsStandNow: () =>
+            stillSetAside(aside ?? [], store.listDismissals(target.repo, job.number)),
+        }),
+    // a note beyond the newest ones a review is given reads as gone here: the safe direction
+    noteIdsNow: async () => {
+      const present = await notesForReview(context.ports.app.profile, target.repo)
+      return present.ok ? new Set(present.notes.map((note) => note.id)) : null
+    },
+  })
   const dismissed = new Map<string, DismissedFacts>(
     [...liveDismissals(store.listDismissals(target.repo, job.number))].map(([key, entry]) => [
       key,
@@ -1266,6 +1287,27 @@ export async function claimAndReview(
           repoSettings.approve &&
           repoSettings.publish === 'post' &&
           job.commentOnly === undefined,
+        wouldRequest: (look) =>
+          wouldRequest({
+            job,
+            clock,
+            ...look,
+            ...decisionFacts(),
+            ...takeBackFacts(look.panel.dismissed),
+            approval: approvalStepInput(
+              store,
+              deps.config,
+              target,
+              () => clock.now(),
+              context.ports.approvalSwitchOverride,
+            ),
+            gates: {
+              ownerSwitchNow: () => requestChangesOn(store.getState()),
+              live: () => store.liveChangeRequest(target.repo, job.number),
+              stuck: () => store.hasStuckChangeRequest(target.repo),
+              dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
+            },
+          }),
         // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
         wouldApprove: (look) =>
           wouldApprove({
@@ -1396,7 +1438,6 @@ export async function claimAndReview(
       diagrams: config.publishing.diagrams,
       footerStyle: config.publishing.footerStyle,
       clock,
-      dry,
       approval: {
         ...approval,
         logApproval: () => {
@@ -1481,22 +1522,7 @@ export async function claimAndReview(
               )
         },
       },
-      pausedNow: () => pausedNow(store),
-      readPostSettings: () => postSettingsNow(state, target.repo),
-      ...((record.panel.dismissed ?? []).length === 0
-        ? {}
-        : {
-            dismissalsStandNow: () =>
-              stillSetAside(
-                record.panel.dismissed ?? [],
-                store.listDismissals(target.repo, job.number),
-              ),
-          }),
-      // a note beyond the newest ones a review is given reads as gone here: the safe direction
-      noteIdsNow: async () => {
-        const present = await notesForReview(context.ports.app.profile, target.repo)
-        return present.ok ? new Set(present.notes.map((note) => note.id)) : null
-      },
+      ...takeBackFacts(record.panel.dismissed),
       notified,
       now: clock.now(),
       writer: () => app.approvalWriter(gate),

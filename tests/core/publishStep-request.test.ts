@@ -1213,7 +1213,7 @@ describe('the accepted risk is named as the reason only when it is the reason', 
 
 describe('a request taken back because nothing listed still asks', () => {
   const KEY = fingerprintOf('src/a.ts', 'correctness', 'old problem')
-  const NOT_NOW = 'none of the problems it listed is a reason to ask for changes now'
+  const NOT_NOW = 'none of the problems it rested on is a reason to ask for changes now'
 
   it('says that, and not that they can follow the merge, above a list of what to fix first', async () => {
     const t = build({

@@ -35,13 +35,17 @@
 //        ▼
 //   the trace again at that effort, on the same head and the same prompt ─► what it adds is cross-examined, verified
 //   and tie-broken like any other finding ─► decideGate again
+//        │   would the review ask for changes (`wouldRequest`)?
+//        ▼
+//   second check: the refuter's prompt again, in a fresh run on the refuter's model and effort, over the findings the
+//     request would rest on; where it agrees the finding is marked `confirmedTwice`, and it changes nothing else
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. A lens, the cross-examination or the
 // refuter that ended normally with an answer that cannot be read is first asked once more (at most two such passes in
 // a review), and the second answer alone is judged. The exceptions are the trace, the
 // second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
-// top-up, the second try of the follow-up check and of the refuter, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
+// top-up, the second try of the follow-up check and of the refuter, the second check, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
@@ -51,6 +55,7 @@ import { createPassKeeper } from './keptPasses.js'
 import type { KeptPassSettings, PassKeeper, TakenPass } from './keptPasses.js'
 import { shownText, scanPreTrust } from './pretrust.js'
 import { namesAcceptedRisk } from './changeRequest.js'
+import type { AskingFinding } from './changeRequest.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
@@ -209,6 +214,12 @@ export type PanelOptions = {
    * anything about a second reading.
    */
   wouldApprove?: (look: ApprovalLook) => Promise<boolean>
+  /**
+   * The findings of this finished review that a request for changes could rest on: empty when none would be made.
+   * Asked once, at the end, and only when something confirmed must be fixed; they get the second check. Absent means
+   * the caller makes no request.
+   */
+  wouldRequest?: (look: ApprovalLook) => Promise<readonly AskingFinding[]>
   /** The effort of the tie-break pass; absent means the built-in `xhigh`. */
   tiebreakEffort?: Effort
   /** What happens to findings the lenses rated on both sides of the nit line; absent means a tie-break pass. */
@@ -2619,7 +2630,112 @@ async function runPasses(
       ...(request.repoMemory == null ? {} : { repoMemory: request.repoMemory.record }),
     })
   }
-  const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
+  // A head that moved is not approved or asked to change, whatever a further pass says, so it is not paid for. A head
+  // that cannot be read is a head that did not move.
+  const headGone = async (): Promise<boolean> => {
+    // the end is asked first, so the two share one read
+    await endedNow()
+    try {
+      return ((await options.headMoved?.()) ?? null) !== null
+    } catch {
+      return false
+    }
+  }
+  const finished = (panel: PanelResult): PanelReviewResult => ({
+    ok: true,
+    diff: request.diff,
+    panel,
+  })
+
+  /**
+   * The second check: before the review may ask for changes, the refuter's prompt runs once more, in a fresh run, over
+   * the findings that would ask. It is told nothing of the first answer. Its answer adds `confirmedTwice` to a finding
+   * it agrees on and changes nothing else.
+   */
+  async function done(panel: PanelResult): Promise<PanelReviewResult> {
+    const mayAsk = panel.blocking.some(
+      (one) => one.verdict === 'confirmed' && one.mustFix?.must === true,
+    )
+    if (options.wouldRequest === undefined || !mayAsk) return finished(panel)
+    let wanted: readonly AskingFinding[]
+    try {
+      wanted = await options.wouldRequest({ panel, diff: request.diff })
+    } catch {
+      return finished(panel)
+    }
+    const levels = new Map(wanted.map((one) => [one.id, one.level]))
+    const asking = panel.blocking.filter((one) => levels.has(one.id))
+    // a pull request that was merged or closed is asked for nothing
+    lastEnd = null
+    if (asking.length === 0 || (await endedNow()) !== null) return finished(panel)
+    const unchecked = (): PanelReviewResult => finished({ ...panel, secondCheck: 'failed' })
+    const total = options.totalBudgetUsd
+    if (total !== null && total - spentUsd < MIN_PASS_BUDGET_USD) return unchecked()
+    if (await headGone()) return unchecked()
+
+    const order = shuffled(asking, deps.rng)
+    const shown = order.map((one, index) => ({ ...one, id: `F${index + 1}` }))
+    const about = judging(shown.map((one) => one.path))
+    const ran = await run('second-check', disprovePrompt(about, shown), options.verifyTimeoutMs, [
+      'second-check',
+    ])
+    const answer = ran.ok ? parseVerdicts(ran.value.text, shown) : null
+    const agreed = new Set<string>()
+    const notAgreed = new Map<string, NonNullable<PanelFinding['secondAnswer']>>()
+    if (ran.ok) {
+      const opened = filesRead(ran.value.toolCalls, spellings)
+      for (const [index, finding] of order.entries()) {
+        const given = answer?.ok === true ? answer.value.verdicts[index] : undefined
+        const level = levels.get(finding.id)
+        // an answer with no reason, from outside the checkout or without its file opened is no check at all
+        const looked =
+          given !== undefined &&
+          given.outside !== true &&
+          given.reason.trim() !== '' &&
+          (deletedInFull(finding.path, about.diff) ||
+            (!unopenable(finding) && opened.has(comparablePath(finding.path))))
+        if (!looked || level === undefined) continue
+        const holds =
+          given.verdict === 'confirmed' &&
+          SEVERITIES.indexOf(given.severity ?? finding.severity) >= SEVERITIES.indexOf(level)
+        // a confirmation that does not say whether it must be fixed neither agrees nor refuses
+        if (holds && given.mustFix === undefined) continue
+        if (!holds || given.mustFix?.must !== true) notAgreed.set(finding.id, 'refused')
+        else if (accepts(given.acceptedQuote)) notAgreed.set(finding.id, 'accepted')
+        else agreed.add(finding.id)
+      }
+    } else {
+      if (HARD_SECOND_READING_FAILURES.has(ran.failure.kind)) {
+        return { ok: false, stage: 'second-check', failure: ran.failure }
+      }
+      spentUsd += ran.chargedUsd
+      forbiddenRefused += ran.forbiddenRefused
+      // a head that moved on just before it started stopped the pass: nothing ran
+      if (ran.failure.kind !== 'head-moved') passRecords.push(ran.record)
+    }
+    for (const finding of now.blocking) {
+      if (agreed.has(finding.id)) finding.confirmedTwice = true
+      const answered = notAgreed.get(finding.id)
+      if (answered !== undefined) finding.secondAnswer = answered
+    }
+    lensRecords.push(
+      ran.ok && answer?.ok === true
+        ? {
+            lens: 'second-check',
+            ran: true,
+            findings: order.length,
+            costUsd: ran.chargedUsd,
+            readCalls: readCount(ran.value.toolCalls),
+          }
+        : { lens: 'second-check', ran: false, why: 'did not finish' },
+    )
+    return finished({
+      ...assembled(),
+      ...(panel.deepTrace === undefined ? {} : { deepTrace: panel.deepTrace }),
+      ...(panel.deepTraceBudget === undefined ? {} : { deepTraceBudget: panel.deepTraceBudget }),
+      secondCheck: ran.ok && answer?.ok === true ? 'done' : 'failed',
+    })
+  }
   if (options.wouldApprove === undefined || deepReads.length === 0) return done(assembled())
 
   let approvable = true
@@ -2641,7 +2757,7 @@ async function runPasses(
   let secondUnusable: Unusable | undefined
   let secondLost: LeftOut | undefined
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
-  const unread = (): PanelReviewResult => {
+  const unread = (): Promise<PanelReviewResult> => {
     lensRecords.push({
       lens: 'deep-trace',
       ran: false,
@@ -2676,17 +2792,7 @@ async function runPasses(
     return null
   }
 
-  // A head that moved is not approved whatever the second reading says, so it is not paid for: asked before the first
-  // reading and again after each gap. A head that cannot be read is a head that did not move.
-  const headGone = async (): Promise<boolean> => {
-    // the end is asked first, so the two share one read
-    await endedNow()
-    try {
-      return ((await options.headMoved?.()) ?? null) !== null
-    } catch {
-      return false
-    }
-  }
+  // The head is asked about before the first reading and again after each gap.
   if (await headGone()) return unread()
 
   const added: typeof work = []

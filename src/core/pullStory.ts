@@ -6,7 +6,7 @@
 //        └─► PullStory { head, state, review, happened, next }
 
 import type { PullDetail } from './pullDetail.js'
-import { ACCEPTED_RISK_SENTENCE } from './changeRequest.js'
+import { NOT_ASKED_SENTENCES } from './changeRequest.js'
 import { shortSha, BIG_BUDGET_START } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
@@ -508,14 +508,16 @@ export function pullStory(
       : own && last.kind === 'needs_you'
         ? `PRowlet reviewed commit ${shortSha(last.headSha)} and ${POSTED_NOTHING}.`
         : `${happenedOf(last)} commit ${shortSha(last.headSha)}.`
-  // a request that was not made because the pull request's text accepts the risk: its notice says so, and so does the page
+  // a request that one thing alone kept from being made: its notice says which, and so does the page
   const reviewed = last?.headSha ?? detail?.headSha
-  const riskAccepted = view.notifications.some(
-    (n) =>
-      n.kind === 'posted' &&
-      !n.dry &&
-      n.commit === reviewed &&
-      n.why?.includes(ACCEPTED_RISK_SENTENCE) === true,
+  const notAsked = NOT_ASKED_SENTENCES.find((sentence) =>
+    view.notifications.some(
+      (n) =>
+        n.kind === 'posted' &&
+        !n.dry &&
+        n.commit === reviewed &&
+        n.why?.includes(sentence) === true,
+    ),
   )
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
   // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
@@ -623,7 +625,7 @@ export function pullStory(
             commit: detail.headSha,
             moved,
           },
-    happened: riskAccepted ? `${happened} ${ACCEPTED_RISK_SENTENCE}` : happened,
+    happened: notAsked === undefined ? happened : `${happened} ${notAsked}`,
     ended,
     endedAt: ended === null ? null : (seen?.since?.asOf ?? null),
     canReview: ended === null && (state === null || state.review),

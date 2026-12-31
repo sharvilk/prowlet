@@ -91,10 +91,16 @@ function withPullText(
   options: PanelOptions,
   pullText: { body: string; commitMessages: readonly string[] },
 ): PanelOptions {
-  const { wouldApprove } = options
-  return wouldApprove === undefined
-    ? options
-    : { ...options, wouldApprove: (look) => wouldApprove({ ...look, pullText }) }
+  const { wouldApprove, wouldRequest } = options
+  return {
+    ...options,
+    ...(wouldApprove === undefined
+      ? {}
+      : { wouldApprove: (look) => wouldApprove({ ...look, pullText }) }),
+    ...(wouldRequest === undefined
+      ? {}
+      : { wouldRequest: (look) => wouldRequest({ ...look, pullText }) }),
+  }
 }
 
 export function gitReviewRunner(deps: {

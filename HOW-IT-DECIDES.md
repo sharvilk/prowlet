@@ -132,6 +132,13 @@ none is made. One that already stands lets a problem go on this ground only when
 follow, after a change if it had answered otherwise. **Why.** A confirmed problem that can wait is worth a comment, not
 a stop.
 
+**Not released yet.** A request needs two separate checks to agree: when a review would ask for changes, one more check
+is run over the problems it would rest on, told nothing of the first answer, and only what both confirm is asked for.
+Otherwise the review is a Comment, and you are told that the second check did not agree or did not finish. A standing
+request does not go on for a problem the second check did not confirm: when only such problems are left, the check runs
+on them, and one that did not run or finish lets nothing go. Approval is decided as before. **Why.** The same question
+about the same finding is not always answered the same way, and a request stops somebody's merge.
+
 **Released in 0.1.0-beta.32.** Every Comment written while a request stands says that it stands, also when that review would not
 have made one. **Why.** The author must not take a plain Comment to mean the request is gone.
 

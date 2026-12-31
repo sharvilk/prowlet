@@ -205,7 +205,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  checkout of the head commit in a fresh, sanitized folder (never your own clone)
    │
    ▼
- the review panel: at most 13 `claude -p` passes (more when an approval is read twice), one after another, each read-only (Read, Grep, Glob)
+ the review panel: at most 13 `claude -p` passes (more when an approval is read twice or a request for changes is checked twice), one after another, each read-only (Read, Grep, Glob)
    │
    ▼
  the gate (code): PASS · REVISE · STOP
@@ -250,6 +250,9 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
    │               cross-examination, the refuter and the tie-break like any other finding
    ▼
  the gate, again ── still approvable ─► approval          otherwise ─► comment or draft
+
+ second check      only when the review would request changes, or when other problems alone keep a request that
+                   stands: the refuter's question again, in a fresh run, over those findings
 ```
 
 | Pass | Runs | Model | Settings |
@@ -263,6 +266,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
 | refuter | some finding above a nit; once more for answers it gave without opening the file | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
+| second check | a review that would request changes, or one where other problems alone keep a request that stands | as the refuter | `[schedule] review_model`, `[review] effort`; `[timeouts] verify_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
 A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked
@@ -281,7 +285,7 @@ or you turn lookups on.
 
 **Lookups** (`[review] lookups = true`, off unless set). The passes that look for problems can ask four read-only tools
 of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit (with the end of
-a failed GitHub Actions job's log), and the comments and reviews already on the pull request. The refuter gets the two about history
+a failed GitHub Actions job's log), and the comments and reviews already on the pull request. The refuter (and the second check) gets the two about history
 only, with the pull request's own commits shown as no more than "a commit of this pull request"; the other passes see
 those commits in full, each marked as the author's claim; every other pass gets none. With them on, the history, the comments, the check results and the end of failed logs
 that a pass asks for go to Claude too. PRowlet reads GitHub itself before the first pass, so the tools hold no token and
@@ -864,6 +868,8 @@ written:
   never put to the verifier and a finding you dismissed or a note of yours set aside do not count), and the review has
   nothing that sends it to you instead (a fork, an author who is not trusted, a safety-scan hit and the other hand-overs
   of [What it posts](#what-it-posts) still win);
+- the second check agreed on that finding, and did not quote a sentence of the title or description that names its risk
+  as accepted;
 - the repository's own exact entry says `request_changes = true` and `publish = "post"`, and PRowlet is not paused;
 - your switch is on (`prowlet request-changes status`);
 - no request of PRowlet's own already stands on the pull request (one request stands per pull request, and a review of a
@@ -872,22 +878,30 @@ written:
 - you did not dismiss the finding, and the repository's entry still asks, since the review began.
 
 If the last look says no, or anything it needs cannot be read, the review goes out as the Comment it would have been, and
-you are told why ("Not requested because: ..."). A request never stands beside an approval: while one stands, PRowlet does
+you are told why ("Not requested because: ..."). You are told that too where your switch, a dismissal of yours or a stuck
+request is what bars it, and then the second check is not run. A request never stands beside an approval: while one stands, PRowlet does
 not approve, and a review that takes it back can approve in the same breath.
 
 What the author sees is one review that requests changes, titled "🔴 Changes requested". Its first sentence says how
 many problems have to be fixed (and, when more are listed to fix than the request rests on, which ones it rests on),
 the next what takes the request back: "This request goes away by itself once a review of a new commit finds none of
-these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
+these problems, and a second check rules out whatever else it finds at this level, with its second, deeper reading
+finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
 merging**, those it rests on first.
 
+
+**What else holds it.** A serious problem the request does not rest on, one you would be asked to fix before merging,
+also keeps a standing request, unless a second check of that same review looked at it and did not confirm it. A check
+that did not run, did not finish or gave nothing usable for it lets nothing go. Where such a problem is all that is left,
+the review runs the second check on it, so the request never goes on for a problem only one check confirmed; where the
+request's own problems are still there, there is nothing to decide and no extra pass runs.
 
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
 is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
 follow-up check answered each one fixed, quoting the code, or says of those still there that they can follow after the
-merge, and nothing else in that review would make a request), when you
-dismiss the findings it rests on, and when you turn the repository's `request_changes` off or take it out of
+merge, and nothing else in that review holds it), when you
+dismiss the findings it rests on and nothing else holds it, and when you turn the repository's `request_changes` off or take it out of
 `config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
 is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
 stops and leaves the request on GitHub for you to dismiss.
@@ -1165,7 +1179,7 @@ free.
 
 ## What it costs
 
-Each review runs at most 13 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below): a trace pass first (on Opus by default; it follows
+Each review runs at most 13 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below, and one that would request changes, or finds only other problems than the ones a standing request rests on, runs one more, the [second check](#requesting-changes)): a trace pass first (on Opus by default; it follows
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
 tries to disprove each finding above a nit with code; an answer that drops or softens a finding counts only when it

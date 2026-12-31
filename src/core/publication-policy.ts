@@ -254,6 +254,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.blockingIntent) ||
     v.blockingMinors + v.blockingMajors + v.blockingSecurity + v.blockingIntent !== v.blocking ||
     (v.requesting !== undefined && (!count(v.requesting) || v.requesting > v.blocking)) ||
+    (v.requestable !== undefined && (!count(v.requestable) || v.requestable > v.blocking)) ||
     !count(v.dropped) ||
     !count(v.refutedTrace) ||
     v.refutedTrace > v.dropped ||
@@ -738,7 +739,9 @@ function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
         return { kind: 'comment', reason: 'findings', requestStands: true }
       }
       // Hidden characters in added code never end in a request, as they never end in an approval: the Comment below.
+      // making one needs the second check too
       if (
+        (verdict.requestable ?? 0) > 0 &&
         changes.ownerSwitch &&
         changes.standing === 'none' &&
         input.preTrust.hidden === undefined

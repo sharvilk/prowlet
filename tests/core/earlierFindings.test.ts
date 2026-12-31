@@ -20,7 +20,7 @@ import {
   settleEarlier,
   splitDismissedEarlier,
 } from '../../src/core/earlierFindings.js'
-import { DEFAULT_REQUEST_LEVELS, requests } from '../../src/core/changeRequest.js'
+import { DEFAULT_REQUEST_LEVELS, asksForChanges } from '../../src/core/changeRequest.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import { followUpNote, unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
@@ -2617,7 +2617,7 @@ describe('a carried finding keeps the verdict it was given when it was written',
     assert.deepEqual(lists.dropped, [])
     const [only] = lists.blocking
     assert.ok(only)
-    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(asksForChanges(only, DEFAULT_REQUEST_LEVELS), false)
   })
 
   it('a record made by this version says its verdicts are kept: a stored confirmed is carried confirmed and asks, an unverified one does not', () => {
@@ -2635,7 +2635,7 @@ describe('a carried finding keeps the verdict it was given when it was written',
     ).blocking
     assert.ok(only)
     assert.equal(only.verdict, 'confirmed')
-    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), true)
+    assert.equal(asksForChanges(only, DEFAULT_REQUEST_LEVELS), true)
     one.verdict = 'unverified'
     const [unverified] = carryEarlier(
       settleEarlier({
@@ -2646,7 +2646,7 @@ describe('a carried finding keeps the verdict it was given when it was written',
       { blocking: [], dropped: [], nits: [] },
     ).blocking
     assert.ok(unverified)
-    assert.equal(requests(unverified, DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(asksForChanges(unverified, DEFAULT_REQUEST_LEVELS), false)
   })
 
   it('a finding from an old record that is carried twice never asks, though the second record carries the flag', () => {
@@ -2672,7 +2672,7 @@ describe('a carried finding keeps the verdict it was given when it was written',
     const [only] = third.blocking
     assert.ok(only)
     assert.equal(only.verdict, 'unverified')
-    assert.equal(requests(only, DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(asksForChanges(only, DEFAULT_REQUEST_LEVELS), false)
     assert.equal(recordOf(third).findings[0]?.verdict, 'unverified')
   })
 

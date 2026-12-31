@@ -42,14 +42,23 @@ import type { AnsweredMark, Answers } from './answeredComments.js'
 import { changedFilesOf } from './changedFiles.js'
 import { parseDiff } from './diffParse.js'
 import type { ThreadRead } from './threadReads.js'
-import { ACCEPTED_RISK_SENTENCE, stillRequests } from './changeRequest.js'
+import {
+  ACCEPTED_RISK_SENTENCE,
+  SECOND_CHECK_REFUSED_SENTENCE,
+  SECOND_CHECK_UNFINISHED_SENTENCE,
+  asksForChanges,
+  holdsRequest,
+  kindOf,
+  stillRequests,
+} from './changeRequest.js'
 import type { Clock } from './ports.js'
-import type { RequestLevels } from './changeRequest.js'
+import type { AskingFinding, RequestLevels } from './changeRequest.js'
 import {
   findOrphanRequest,
   findOwnRequestReview,
   fixedKeysAfter,
   mayTakeBack,
+  type RequestStanding,
   sameBase,
   lookOwnRequestReview,
   requestStandingFromPanel,
@@ -700,6 +709,154 @@ export async function wouldApprove(input: DecisionInput): Promise<boolean> {
   return mayApprove(without, approval) && !(await neverApproved(read, without))
 }
 
+/** The gates a request has that are the ledger's and the owner's switch's own; each throws what it cannot read. */
+type RequestGates = Pick<RequestStepInput, 'ownerSwitchNow' | 'live' | 'stuck' | 'dismissedByOwner'>
+
+/** Why the owner's switch bars a new request now; null when it does not. */
+function switchBar(requests: RequestGates): NotRequestedWhy | null {
+  try {
+    return requests.ownerSwitchNow() ? null : 'owner_switch_off'
+  } catch {
+    return 'unreadable'
+  }
+}
+
+/** Why PRowlet's own ledger bars a new request now; null when it does not. */
+function ledgerBar(requests: RequestGates): NotRequestedWhy | null {
+  try {
+    if (requests.live() !== null) return 'request_standing'
+    if (requests.stuck()) return 'request_refused_before'
+    return requests.dismissedByOwner() ? 'owner_dismissed_request' : null
+  } catch {
+    return 'unreadable'
+  }
+}
+
+/** What bars a new request whatever the review found: the owner's switch, the ledger, the owner's own review. */
+const BARS = [
+  'owner_switch_off',
+  'request_refused_before',
+  'owner_dismissed_request',
+  'own_review',
+] as const
+type Bar = (typeof BARS)[number]
+const isBar = (why: NotRequestedWhy): why is Bar => BARS.some((bar) => bar === why)
+
+/** A decision that stands on a pull request that could not be read: it is read again, so it is not a no. */
+const unreadFacts = (decision: Decision): boolean =>
+  decision.kind === 'needs-you' &&
+  (decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY)
+
+/** A gate that could not be read bars nothing here: a check paid for in vain is harmless, and the last look decides. */
+const barred = (why: NotRequestedWhy | null): boolean => why !== null && why !== 'unreadable'
+
+/** Every finding of the listed entries that ask for changes which asks by itself, with the level it has to keep. */
+function askingFindings(input: DecisionInput, levels: RequestLevels): readonly AskingFinding[] {
+  const verdict = panelVerdict(input.panel, {
+    foldDuplicates: input.foldDuplicates,
+    requestLevels: levels,
+  })
+  if (!verdict.ok) return []
+  const byId = new Map(input.panel.blocking.map((finding) => [finding.id, finding]))
+  const { folded, requesting } = verdict.findings
+  const ids = (requesting ?? []).flatMap((id) => [
+    id,
+    ...(folded?.[id] ?? []).map((member) => member.id),
+  ])
+  return ids.flatMap((id) => {
+    const finding = byId.get(id)
+    if (finding === undefined || !asksForChanges(finding, levels)) return []
+    const level = levels[kindOf(finding)]
+    return level === 'never' ? [] : [{ id, level }]
+  })
+}
+
+/** Why the second check kept a request from being made: the accepted risk, where that is all it held against any finding. */
+function notAgreedSentence(input: DecisionInput, secondCheck: 'done' | 'failed'): string {
+  if (secondCheck === 'failed') return SECOND_CHECK_UNFINISHED_SENTENCE
+  const asking = input.requests === undefined ? [] : askingFindings(input, input.requests.levels)
+  const byId = new Map(input.panel.blocking.map((finding) => [finding.id, finding]))
+  return asking.length > 0 && asking.every(({ id }) => byId.get(id)?.secondAnswer === 'accepted')
+    ? ACCEPTED_RISK_SENTENCE
+    : SECOND_CHECK_REFUSED_SENTENCE
+}
+
+/**
+ * For a pull request with a standing request: the findings that alone keep it, when a second check refusing them would
+ * take it back. Empty when the take-back is decided without them, so that no pass is paid for.
+ */
+async function holdingAlone(
+  input: DecisionInput & TakeBackReads,
+  row: StoredChangeRequest,
+): Promise<readonly AskingFinding[]> {
+  if (input.requests === undefined) return []
+  // a sentence that accepts the risk stops a new request only: such a finding holds a standing one (`holdsRequest`)
+  const holding = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
+  const asking = askingFindings(
+    { ...input, panel: { ...input.panel, blocking: holding } },
+    input.requests.levels,
+  )
+  if (asking.length === 0) return []
+  const ids = new Set(asking.map((one) => one.id))
+  const panel = {
+    ...input.panel,
+    blocking: input.panel.blocking.map((finding) =>
+      ids.has(finding.id) ? { ...finding, secondAnswer: 'refused' as const } : finding,
+    ),
+  }
+  try {
+    const p = await plan({ ...input, panel })
+    if (p.own || !(goesOutOnItsFindings(p) || unreadFacts(p.decision))) return []
+    return (await takeBackStanding({ ...input, panel }, row)) === null ? [] : asking
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The findings the second check is to judge: those this review's request would rest on if every one passed it, or those
+ * that alone keep a standing one. Empty when the pass would decide nothing, asked of the very decisions the step
+ * publishes and takes back by.
+ */
+export async function wouldRequest(
+  input: DecisionInput & TakeBackReads & { gates: RequestGates },
+): Promise<readonly AskingFinding[]> {
+  const { requests, gates, job, state } = input
+  if (isOwnPull(job.author, state.login)) return []
+  let row: StoredChangeRequest | null = null
+  try {
+    row = gates.live()
+  } catch {
+    // a ledger that cannot be read bars nothing
+  }
+  if (row !== null) return holdingAlone(input, row)
+  if (job.commentOnly !== undefined) return []
+  if (input.publish !== 'post' || requests?.enabled !== true || !requests.ownerSwitch) return []
+  if (barred(switchBar(gates)) || barred(ledgerBar(gates))) return []
+  const asking = askingFindings(input, requests.levels)
+  if (asking.length === 0) return []
+  const agreed = new Set(asking.map((one) => one.id))
+  try {
+    const p = await plan({
+      ...input,
+      panel: {
+        ...input.panel,
+        blocking: input.panel.blocking.map((finding) =>
+          agreed.has(finding.id) ? { ...finding, confirmedTwice: true as const } : finding,
+        ),
+      },
+      // what stands was asked of the gates above
+      requests: { ...requests, live: () => null },
+    })
+    if (!unreadFacts(p.decision) && p.decision.kind !== 'request-changes') return []
+    const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+    // the last look would hold the request for the owner's own review, so nothing is paid for it
+    return (await ownWords(input, repo, false))?.why === 'own_review' ? [] : asking
+  } catch {
+    return asking
+  }
+}
+
 /**
  * What only GitHub says and keeps a review of this commit from ever being an approval: a review of the owner's own
  * stands, or a review already there says the safety scan matched. A read that failed is not a yes.
@@ -717,9 +874,7 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
   const { decision, verdict } = p
   if (decision.kind === 'approve') return true
   // The step reads the pull request and its commits again: a read that failed here is not a no.
-  if (decision.kind === 'needs-you') {
-    return decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY
-  }
+  if (decision.kind === 'needs-you') return unreadFacts(decision)
   if (decision.kind !== 'comment') return false
   // A rule PRowlet cannot judge on the base branch: no approval can come of this review, so no second reading is paid for.
   if (p.state?.mergeGates === true) return false
@@ -788,8 +943,17 @@ type Plan = {
   /** A request was not made only because the pull request's text names the risk as accepted: the owner is told. */
   /** The entries that would ask for changes but for the text that accepts their risk, where a request would be made. */
   unasked?: readonly string[]
-  /** The last look would have let that request through: the accepted risk is the one reason there is none. */
-  keptFromAsking?: true
+  /** A request would be made, were it agreed, and no second check ran: the ledger or the switch may be why. */
+  unchecked?: true
+  /** What the ledger or the switch said, where that is why no check ran and no request is made. */
+  barred?: Bar
+  /** The sentence for a request that would be made but for the second check, which did not agree or did not finish. */
+  unagreed?: string
+  /**
+   * The last look would have let that request through, so one thing alone kept it from being made (the accepted
+   * risk, or the second check): the sentence that says which.
+   */
+  notAsked?: string
   /** Under `balanced`, the minors nobody answered "must this be fixed before merging?" for: the owner is told. */
   unanswered?: number
   /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
@@ -1039,9 +1203,13 @@ async function plan(input: DecisionInput): Promise<Plan> {
   /** Whether the same decision with that many asking entries is a request for changes. */
   const wouldRequest = (requesting: number): boolean =>
     decideWithSwitch(
-      { ...policyInput, verdict: { ...verdict.verdict, requesting } },
+      { ...policyInput, verdict: { ...verdict.verdict, requesting, requestable: requesting } },
       codeSwitch(input.approval.switchOverride),
     ).kind === 'request-changes'
+  // a request rests on the entries both checks agreed on; everything else reads the entries that ask on one
+  const requestable = decision.kind === 'request-changes' ? (verdict.requestable ?? []) : null
+  const found =
+    requestable === null ? verdict.findings : { ...verdict.findings, requesting: requestable }
   const matched = scanVerdict(preTrust) === 'matched'
   // the commit stays held when an earlier review of it matched, whatever its text reads now
   const before = matched ? null : (input.earlierScan?.() ?? null)
@@ -1065,10 +1233,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
       settled.notApproved === 'not_reread'
         ? { ...settled, notApproved: 'taken_off' as const }
         : settled,
-    findings:
-      approvalModeOf(input.approval) === 'strict'
-        ? allToFixFirst(verdict.findings)
-        : verdict.findings,
+    findings: approvalModeOf(input.approval) === 'strict' ? allToFixFirst(found) : found,
     lensesRan: verdict.verdict.lensesRan,
     ...(verdict.verdict.unfinishedLists === undefined
       ? {}
@@ -1097,6 +1262,14 @@ async function plan(input: DecisionInput): Promise<Plan> {
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
     ...(verdict.unasked !== undefined && wouldRequest(verdict.unasked.length)
       ? { unasked: verdict.unasked }
+      : {}),
+    ...(requestable === null &&
+    (verdict.verdict.requestable ?? 0) === 0 &&
+    (verdict.verdict.requesting ?? 0) > 0 &&
+    wouldRequest(verdict.verdict.requesting ?? 0)
+      ? input.panel.secondCheck === undefined
+        ? { unchecked: true as const }
+        : { unagreed: notAgreedSentence(input, input.panel.secondCheck) }
       : {}),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
@@ -1575,13 +1748,13 @@ function recorded(
 /** How a review took the request back: its problems are gone, or none of them is a reason to ask now. */
 type TookBack = 'gone' | 'can_follow'
 
-/** The history sentence of a review that took PRowlet's own request for changes back because nothing it listed still asks. */
+/** The history sentence of a review that took PRowlet's own request for changes back because nothing it rested on still asks. */
 const TOOK_BACK_LATER_EVENT =
-  'took back its request for changes: none of the problems it listed is a reason to ask for changes now'
+  'took back its request for changes: none of the problems it rested on is a reason to ask for changes now'
 
 /** The history sentence of a review that took PRowlet's own request for changes back first. */
 const TOOK_BACK_EVENT =
-  'took back its request for changes: this commit no longer has the problems it listed'
+  'took back its request for changes: this commit no longer has the problems it rested on'
 
 /** For a sensitive change, which kind of file it touched, appended to the owner's reason. */
 const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
@@ -1666,7 +1839,7 @@ function goesOutOnItsFindings(p: Pick<Plan, 'decision' | 'scanHold'>): boolean {
  * while the review ran, or either one unreadable, leaves the request standing. Findings answered fixed need neither.
  */
 async function asideStillStands(
-  input: PublishStepInput,
+  input: TakeBackReads,
   requestKeys: readonly string[],
 ): Promise<boolean> {
   const { panel } = input
@@ -1713,52 +1886,21 @@ async function takeBackRequest(
   /** Set to what this review answered fixed, for the caller to keep once the review's outcome is known. */
   fixed: { keep?: { row: StoredChangeRequest; keys: readonly string[] } },
 ): Promise<false | TookBack> {
-  const { requests, job } = input
+  const { requests } = input
   if (requests === undefined || input.dry) return false
   try {
     const row = requests.live()
-    if (row === null || row.state !== 'standing' || input.pausedNow()) return false
-    const settings = await input.readPostSettings()
-    if (settings === null || !settings.requestChanges || settings.publish !== 'post') return false
-    if (input.panel.gate === 'STOP') return false
+    if (row === null) return false
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
-    fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
-    const verdict = panelVerdict(input.panel, {
-      foldDuplicates: input.foldDuplicates,
-      requestLevels: settings.requestLevels,
+    const standing = await takeBackStanding(input, row, () => {
+      fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
     })
-    const standing = requestStandingFromPanel(row, input.panel)
-    if (!verdict.ok || standing === null) return false
-    // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
-    const allows = mayTakeBack({
-      standing,
-      // the sentence that accepts a risk only stops a new request: such a problem still keeps one that stands
-      asking: verdict.verdict.requesting !== 0 || verdict.unasked !== undefined,
-      deepReadFailed: input.panel.deepTrace === 'failed',
-      scanHeld: false,
-    })
-    if (!allows) return false
-    if (!(await asideStillStands(input, row.findingKeys))) return false
-    const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-    const live = await readLivePull(input.http, repo, job.number, input.sleep)
-    if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
-      return false
-    }
-    // nor on a review of the diff against the branch it was to merge into before
-    if (!sameBase(job.baseRef, live.baseRef)) return false
-    // nor on a commit that a review already on the pull request says the scan matched
-    if (input.state.login === null) return false
-    const seen = await findViewerReviews(
-      input.http,
-      repo,
-      job.number,
-      input.state.login,
-      job.headSha,
-    )
-    if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
-    const done = (await requests.clear(row, takeBackWhy(standing))).kind === 'cleared'
-    const later = standing.later !== undefined
+    if (standing === null) return false
+    const why = takeBackWhy(standing)
+    const done = (await requests.clear(row, why)).kind === 'cleared'
+    // a problem the owner set aside may still be in the commit, so only fixed ones are said to be gone from it
+    const later = why !== 'fixed'
     if (done) {
       try {
         requests.tookBack(later ? TOOK_BACK_LATER_EVENT : TOOK_BACK_EVENT)
@@ -1770,6 +1912,61 @@ async function takeBackRequest(
   } catch {
     return false
   }
+}
+
+/** What the take-back reads of a review and of the moment. */
+type TakeBackReads = Pick<
+  PublishStepInput,
+  | 'job'
+  | 'panel'
+  | 'foldDuplicates'
+  | 'state'
+  | 'http'
+  | 'sleep'
+  | 'dry'
+  | 'pausedNow'
+  | 'readPostSettings'
+  | 'dismissalsStandNow'
+  | 'noteIdsNow'
+>
+
+/**
+ * How the findings of a standing request stand when this review takes it back; null when it stays. `reviewed` is called
+ * once the review is one that could take it back. Throws what it cannot read.
+ */
+async function takeBackStanding(
+  input: TakeBackReads,
+  row: StoredChangeRequest,
+  reviewed?: () => void,
+): Promise<RequestStanding | null> {
+  const { job } = input
+  if (input.dry || row.state !== 'standing' || input.pausedNow()) return null
+  const settings = await input.readPostSettings()
+  if (settings === null || !settings.requestChanges || settings.publish !== 'post') return null
+  if (input.panel.gate === 'STOP') return null
+  reviewed?.()
+  const standing = requestStandingFromPanel(row, input.panel)
+  if (standing === null) return null
+  // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
+  const allows = mayTakeBack({
+    standing,
+    asking: input.panel.blocking.some((finding) => holdsRequest(finding, settings.requestLevels)),
+    deepReadFailed: input.panel.deepTrace === 'failed',
+    scanHeld: false,
+  })
+  if (!allows) return null
+  if (!(await asideStillStands(input, row.findingKeys))) return null
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  const live = await readLivePull(input.http, repo, job.number, input.sleep)
+  if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
+    return null
+  }
+  // nor on a review of the diff against the branch it was to merge into before
+  if (!sameBase(job.baseRef, live.baseRef)) return null
+  // nor on a commit that a review already on the pull request says the scan matched
+  if (input.state.login === null) return null
+  const seen = await findViewerReviews(input.http, repo, job.number, input.state.login, job.headSha)
+  return seen.scanHeld || seen.pending.kind === 'unreadable' ? null : standing
 }
 
 /** What the one last look read right before a write: the pause, the owner's switch, the configuration, and the owner's request. */
@@ -1950,20 +2147,12 @@ export async function requestLook(
   if (p.hidden !== null) return 'hidden_in_code'
   const { requests } = input
   if (requests === undefined) return 'not_opted_in'
-  try {
-    if (!requests.ownerSwitchNow()) return 'owner_switch_off'
-  } catch {
-    return 'unreadable'
-  }
+  const switched = switchBar(requests)
+  if (switched !== null) return switched
   const { settings } = look
   if (!settings.requestChanges || settings.publish !== 'post') return 'not_opted_in'
-  try {
-    if (requests.live() !== null) return 'request_standing'
-    if (requests.stuck()) return 'request_refused_before'
-    if (requests.dismissedByOwner()) return 'owner_dismissed_request'
-  } catch {
-    return 'unreadable'
-  }
+  const logged = ledgerBar(requests)
+  if (logged !== null) return logged
   if (
     p.repositoryId === null ||
     live.repositoryId === null ||
@@ -2125,6 +2314,10 @@ export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull req
 /** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
 const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
 
+const saidByThePass = (input: PublishStepInput, sentence: string): boolean =>
+  sentence === SECOND_CHECK_UNFINISHED_SENTENCE &&
+  input.panel.lenses.some((lens) => lens.lens === 'second-check' && !lens.ran)
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
@@ -2188,9 +2381,9 @@ function posted(
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
   const held = notApprovedText === undefined ? heldClause(p) : ''
-  const accepted = p.keptFromAsking === true ? ACCEPTED_RISK_SENTENCE : ''
+  const notAsked = p.notAsked ?? ''
   const before = held === '' ? finished : endingWith(finished ?? '', held)
-  const told = accepted === '' ? before : endingWith(before ?? '', accepted)
+  const told = notAsked === '' ? before : endingWith(before ?? '', notAsked)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -2210,43 +2403,60 @@ function posted(
           }
         : {},
     ),
-    note: accepted === '' ? note : `${note}; ${accepted.slice(0, -1)}`,
+    // a pass that did not finish says so itself in the history line
+    note:
+      notAsked === '' || saidByThePass(input, notAsked)
+        ? note
+        : `${note}; ${notAsked.slice(0, -1)}`,
     events: [],
     reviewId,
   }
 }
 
 /**
- * Whether a request would have been written were it not for the sentence that accepts the risk: the request's last look
- * lets it through, the reviews read whole and hold no request of PRowlet's own that the ledger does not know, and the
- * ledger has no row for this commit. Anything in doubt is a no, so nothing is claimed.
+ * The sentence for the one thing that kept a request from being made: the pull request's text accepting the risk, or
+ * the second check. It is said only where a request would have been written otherwise: the request's last look lets
+ * it through, the reviews read whole and hold no request of PRowlet's own that the ledger does not know, and the
+ * ledger has no row for this commit. Anything in doubt is null, so nothing is claimed.
+ *
+ * Where no second check ran because the ledger or the switch bars a request, that is noted on the plan, to be told as
+ * the reason it was not requested.
  */
-async function keptFromAsking(
+async function onlyReasonNotAsked(
   input: PublishStepInput,
   p: Plan,
   look: Look,
   live: LivePull,
-): Promise<boolean> {
-  if (p.unasked === undefined || p.scanHold !== undefined) return false
-  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
+): Promise<string | null> {
+  // asked for nothing and nothing bars it now: what barred it when the second check was decided on is gone since
+  const unchecked = p.unchecked === true ? SECOND_CHECK_UNFINISHED_SENTENCE : undefined
+  const sentence = p.unasked === undefined ? (p.unagreed ?? unchecked) : ACCEPTED_RISK_SENTENCE
+  if (sentence === undefined || p.scanHold !== undefined) return null
+  // the look is taken as if the text accepted nothing and the second check had agreed
+  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => ({
+    ...finding,
+    confirmedTwice: true as const,
+  }))
   try {
     const why = await requestLook(
       { ...input, panel: { ...input.panel, blocking } },
-      { ...p, findings: { ...p.findings, requesting: p.unasked } },
+      { ...p, findings: { ...p.findings, requesting: p.unasked ?? p.findings.requesting ?? [] } },
       look,
       live,
     )
+    if (why !== null && p.unchecked === true && isBar(why)) p.barred = why
     const { requests, state } = input
-    if (why !== null || requests === undefined || state.login === null) return false
-    if (requests.rowForHead()) return false
+    if (why !== null) return null
+    if (requests === undefined || state.login === null) return null
+    if (requests.rowForHead()) return null
     const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
     const reviews = await lookAllReviews(input.http, repo, input.job.number)
-    return (
+    const none =
       Array.isArray(reviews) &&
       findOrphanRequest(reviews, state.login, requests.ids()).kind === 'none'
-    )
+    return none ? sentence : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -2689,8 +2899,9 @@ async function liveEffect(
     const look = (): Promise<Look> => (looked ??= readLook(input))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> => {
       const why = commentLook(await look(), live, p.own)
-      if (why === null && (await keptFromAsking(input, p, await look(), live))) {
-        p.keptFromAsking = true
+      if (why === null) {
+        const sentence = await onlyReasonNotAsked(input, p, await look(), live)
+        if (sentence !== null) p.notAsked = sentence
       }
       return why
     }
@@ -2838,7 +3049,7 @@ async function liveEffect(
         undefined,
         result.notApproved,
         result.notApprovedSentence,
-        result.notRequested,
+        result.notRequested ?? p.barred,
         result.checksRunningOnly === true,
       )
     case 'approval_failed': {

@@ -9,9 +9,10 @@ import { describe, it } from 'node:test'
 import {
   DEFAULT_REQUEST_LEVELS,
   REQUEST_LEVEL_VALUES,
-  entryRequests,
+  entryAsks,
   kindOf,
-  requests,
+  asksForChanges,
+  stillRequests,
 } from '../../src/core/changeRequest.js'
 import type { Candidate, FindingKind, RequestLevels } from '../../src/core/changeRequest.js'
 import { CATEGORIES, SEVERITIES } from '../../src/core/findings.js'
@@ -205,7 +206,7 @@ describe('one finding, under the default levels and a few others (both direction
   for (const row of TABLE) {
     it(`${row.name}: ${row.yes ? 'requests' : 'does not request'}`, () => {
       assert.equal(kindOf(row.finding), row.kind)
-      assert.equal(requests(row.finding, row.levels ?? DEFAULT_REQUEST_LEVELS), row.yes)
+      assert.equal(asksForChanges(row.finding, row.levels ?? DEFAULT_REQUEST_LEVELS), row.yes)
     })
   }
 
@@ -220,7 +221,7 @@ describe('one finding, under the default levels and a few others (both direction
       for (const level of REQUEST_LEVEL_VALUES) {
         for (const category of CATEGORIES) {
           const all = levels({ security: level, intent: level, other: level })
-          assert.equal(requests(cand({ severity, category }), all), false)
+          assert.equal(asksForChanges(cand({ severity, category }), all), false)
         }
       }
     }
@@ -230,10 +231,14 @@ describe('one finding, under the default levels and a few others (both direction
     for (const level of ['minor', 'nit', 'Major', '', 'always']) {
       const odd = { security: level, intent: level, other: level } as unknown as RequestLevels
       for (const severity of SEVERITIES) {
-        assert.equal(requests(cand({ severity }), odd), false, `${level} ${severity}`)
+        assert.equal(asksForChanges(cand({ severity }), odd), false, `${level} ${severity}`)
       }
     }
-    assert.equal(requests(cand(), levels()), true, 'the control: a blocker at the default asks')
+    assert.equal(
+      asksForChanges(cand(), levels()),
+      true,
+      'the control: a blocker at the default asks',
+    )
   })
 
   it('every severity at every level: asks exactly from the level up, and never when the level is never', () => {
@@ -241,7 +246,7 @@ describe('one finding, under the default levels and a few others (both direction
       for (const level of REQUEST_LEVEL_VALUES) {
         const expected =
           level === 'never' ? false : SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(level)
-        assert.equal(requests(cand({ severity }), levels({ other: level })), expected)
+        assert.equal(asksForChanges(cand({ severity }), levels({ other: level })), expected)
       }
     }
   })
@@ -255,11 +260,11 @@ describe('one finding, under the default levels and a few others (both direction
       category: 'security',
       verdict: 'unverified',
     })
-    assert.equal(entryRequests([entry, security], DEFAULT_REQUEST_LEVELS), true)
-    assert.equal(entryRequests([entry, unverifiedSecurity], DEFAULT_REQUEST_LEVELS), false)
-    assert.equal(entryRequests([entry], DEFAULT_REQUEST_LEVELS), false)
-    assert.equal(entryRequests([], DEFAULT_REQUEST_LEVELS), false)
-    assert.equal(entryRequests([entry, security], levels({ security: 'never' })), false)
+    assert.equal(entryAsks([entry, security], DEFAULT_REQUEST_LEVELS), true)
+    assert.equal(entryAsks([entry, unverifiedSecurity], DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(entryAsks([entry], DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(entryAsks([], DEFAULT_REQUEST_LEVELS), false)
+    assert.equal(entryAsks([entry, security], levels({ security: 'never' })), false)
   })
 })
 
@@ -463,5 +468,27 @@ describe('the verdict names the entries that may ask for changes', () => {
     const v = panelVerdict(panel, { requestLevels: DEFAULT_REQUEST_LEVELS })
     assert.ok(v.ok)
     assert.deepEqual(v.findings.requesting, ['F1'])
+  })
+})
+
+describe('the last look at a folded entry', () => {
+  const agreed = cand({ id: 'F2', confirmedTwice: true })
+  const findings = new Map([cand(), agreed].map((one) => [one.id, one]))
+  const look = (covered: string[]): boolean =>
+    stillRequests({
+      entries: ['F1'],
+      members: () => ['F2'],
+      findings,
+      levels: DEFAULT_REQUEST_LEVELS,
+      covered: (one) => covered.includes(one.id),
+    })
+
+  it('rests on the member both checks agreed on', () => {
+    assert.equal(look([]), true)
+    assert.equal(look(['F1']), true)
+  })
+
+  it('says no once that member is dismissed, though the entry still asks on one check', () => {
+    assert.equal(look(['F2']), false)
   })
 })

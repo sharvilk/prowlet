@@ -58,6 +58,7 @@ export const PASS_ORDER: readonly PassName[] = [
   'cross',
   'verifier',
   'tiebreak',
+  'second-check',
   'reading',
   'deep-trace',
 ]
@@ -289,6 +290,11 @@ function resultOf(pass: string, record: StoredReviewRecord): string | null {
     if (!lens.ran) {
       const why = lens.why ?? 'no reason kept'
       return why === UNFINISHED || isUnreadWhy(why) ? why : `not run: ${why}`
+    }
+    // it finds nothing of its own: what it says is how many of those shown to it it agreed on
+    if (pass === 'second-check') {
+      const agreed = record.findings.filter((f) => f.confirmedTwice === true).length
+      return `agreed on ${agreed} of ${lens.findings ?? 0}`
     }
     return lens.why === null
       ? found(lens.findings ?? 0)

@@ -22,6 +22,7 @@ import {
   fixedKeysAfter,
   requestStandingFromPanel,
   requestStandingFromRecord,
+  takeBackWhy,
   standingList,
   standingSentence,
 } from '../../src/core/changeRequests.js'
@@ -474,6 +475,7 @@ describe('which findings a request rests on are settled, by the newest stored re
     assert.deepEqual(requestStandingFromRecord(own(a), record([a]), [secDismissal(a)]), {
       open: 0,
       fixed: 0,
+      aside: 1,
     })
     assert.deepEqual(
       requestStandingFromRecord(
@@ -482,7 +484,7 @@ describe('which findings a request rests on are settled, by the newest stored re
         [],
         new Set(['m-00000001']),
       ),
-      { open: 0, fixed: 0 },
+      { open: 0, fixed: 0, aside: 1 },
     )
   })
 
@@ -623,11 +625,14 @@ describe('which findings a request rests on are settled, by the review being pub
       earlier: { entries: [entry(key, 'fixed')] },
       dismissed: [aside('src/b.ts', 'correctness', 'B thing')] as never,
     }
-    assert.deepEqual(requestStandingFromPanel(rows(key, key2), panel), { open: 0, fixed: 1 })
+    const mixed = requestStandingFromPanel(rows(key, key2), panel)
+    assert.deepEqual(mixed, { open: 0, fixed: 1, aside: 1 })
+    assert.ok(mixed)
+    assert.equal(takeBackWhy(mixed), 'can_follow', 'one of them may still be in the commit')
     const byNote = {
       noteAside: [{ ...aside('src/b.ts', 'correctness', 'B thing'), noteId: 'm1' }] as never,
     }
-    assert.deepEqual(requestStandingFromPanel(rows(key2), byNote), { open: 0, fixed: 0 })
+    assert.deepEqual(requestStandingFromPanel(rows(key2), byNote), { open: 0, fixed: 0, aside: 1 })
   })
 
   it('no keys is never settled', () => {

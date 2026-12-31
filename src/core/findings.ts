@@ -233,6 +233,14 @@ export type Finding = {
    * nothing else reads it. `text` is the hash of the text that held the sentence; the sentence itself is not kept.
    */
   acceptedInText?: { text: string }
+  /** A second, separate check agreed that it asks for changes. Set for this review only; never carried to a later one. */
+  confirmedTwice?: true
+  /**
+   * The second check judged it and did not agree. `refused`: it did not confirm the problem, so this finding alone keeps
+   * no request standing. `accepted`: it confirmed it, but quoted a sentence of the title or description that accepts the
+   * risk, which makes no request and lets none go. Absent with no `confirmedTwice`: no second check judged it.
+   */
+  secondAnswer?: 'refused' | 'accepted'
   /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the

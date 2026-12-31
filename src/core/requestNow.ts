@@ -26,9 +26,9 @@ export type RequestNow = {
 
 /** Why a request was taken back or left the ledger, after "because". */
 export const SETTLED_WORDS: Readonly<Record<ChangeRequestSettled, string>> = {
-  fixed: 'the problems it listed are no longer in the pull request',
+  fixed: 'the problems it rested on are no longer in the pull request',
   owner_dismissed: 'you dismissed the findings it rested on',
-  can_follow: 'none of the problems it listed is a reason to ask for changes now',
+  can_follow: 'none of the problems it rested on is a reason to ask for changes now',
   stopped: 'PRowlet was told to stop requesting changes on this pull request',
   closed: 'the pull request was closed without merging',
   merged: 'the pull request was merged',

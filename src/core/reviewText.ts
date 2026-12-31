@@ -564,7 +564,7 @@ function notApprovedSentences(input: ReviewTextInput): string | null {
 /** The sentences about a result that is a comment, not yet merged, with nothing that stops it being read. */
 function commentLead(input: ReviewTextInput): (string | null)[] {
   const still = input.requestStill
-    ? `The request for changes still stands until a review finishes the second, deeper reading and finds none of its problems and nothing new at its level; @${input.ownerLogin} can also dismiss it.`
+    ? `The request for changes still stands until a review finishes the second, deeper reading, finds none of its problems, and a second check rules out whatever else it finds at its level; @${input.ownerLogin} can also dismiss it.`
     : null
   const said = [...commentSentences(input), still]
   // A request that stands is said whatever this review would ask for, unless a sentence above already says so.
@@ -718,7 +718,7 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
   return [
     scanned ? SCAN_HELD_SENTENCE : null,
     `${problems} to be fixed before this merges${rests}.`,
-    `This request goes away by itself once a review of a new commit finds ${none} and nothing new at this level, with its second, deeper reading finished where it needs one; @${input.ownerLogin} can also dismiss it.`,
+    `This request goes away by itself once a review of a new commit finds ${none}, and a second check rules out whatever else it finds at this level, with its second, deeper reading finished where it needs one; @${input.ownerLogin} can also dismiss it.`,
   ]
 }
 
@@ -769,9 +769,9 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
 }
 
 const TOOK_BACK_LINES = {
-  gone: 'The earlier request for changes is taken back: the problems it listed are not in this commit.',
+  gone: 'The earlier request for changes is taken back: the problems it rested on are not in this commit.',
   later:
-    'The earlier request for changes is taken back: none of the problems it listed is a reason to ask for changes now.',
+    'The earlier request for changes is taken back: none of the problems it rested on is a reason to ask for changes now.',
 }
 
 function lead(input: ReviewTextInput): string {

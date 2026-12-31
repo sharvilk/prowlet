@@ -513,6 +513,29 @@ describe('what the newest stored review shows', () => {
     assert.equal(report.cleared, 1)
   })
 
+  it('one problem fixed and one set aside: cleared, and not as if both were gone from the commit', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview(OLD)])
+    const f1 = kept('F1')
+    const f2 = kept('F2', { file: 'src/b.ts' })
+    request(1, { head: OLD, findings: [f1, f2] })
+    const later = finished(1, NEW, T0 - 20_000)
+    store.saveReviewRecord(
+      recordOf(later, 1, NEW, [f2], {
+        createdAt: T0 - 10_000,
+        lenses: FOLLOWUP,
+        coverage: answeredFixed([keyOf(f1)]),
+      }),
+    )
+    store.dismissFinding({ ...dismissalOf(f2), number: 1 })
+    await headMovePass(r.deps)
+    assert.deepEqual(
+      dismissals(r).map((d) => d.message),
+      [REQUEST_WITHDRAW_MESSAGES.request_can_follow],
+    )
+  })
+
   it('a finding that merely stops appearing in a later checked review keeps the request: nothing answered it fixed', async () => {
     const r = rig()
     r.pulls.set(1, { head: NEW })

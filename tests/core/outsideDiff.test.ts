@@ -819,7 +819,14 @@ describe('how a finding outside the diff goes away', () => {
     const t = build({
       publish: 'post',
       requestChanges: true,
-      outcome: { panel: result.panel, diff: result.diff },
+      outcome: {
+        // the second check agreed
+        panel: {
+          ...result.panel,
+          blocking: result.panel.blocking.map((one) => ({ ...one, confirmedTwice: true as const })),
+        },
+        diff: result.diff,
+      },
     })
     await t.step()
     const body = t.w.changed()[0]?.body ?? ''

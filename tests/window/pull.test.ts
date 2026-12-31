@@ -1660,7 +1660,7 @@ describe('a request for changes on the page', () => {
     stands: false,
     label: 'Request taken back',
     detail:
-      "PRowlet's request for changes on commit a1c2e3f is taken back: the problems it listed are no longer in the pull request.",
+      "PRowlet's request for changes on commit a1c2e3f is taken back: the problems it rested on are no longer in the pull request.",
     head: HEAD,
     at: '2026-11-25T20:50:00.000Z',
   }

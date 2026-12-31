@@ -46,6 +46,7 @@ const PASS_WORDS: Readonly<Record<PassName, string>> = {
   cross: 'cross-examination',
   verifier: 'verifier',
   tiebreak: 'tie-break',
+  'second-check': 'second check',
   reading: 'reading',
   diagnosis: 'diagnosis',
   lighter: 'tests and documents',

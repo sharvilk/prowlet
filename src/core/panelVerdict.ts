@@ -45,7 +45,7 @@
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
 import { outsideOf } from './outsideDiff.js'
-import { entryRequests } from './changeRequest.js'
+import { entryAsks, entryMayBeRequested } from './changeRequest.js'
 import type { RequestLevels } from './changeRequest.js'
 import { foldDuplicates, isQuestionVerdict } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
@@ -78,6 +78,8 @@ export type PanelVerdict =
       splitSeverity: 'minor' | 'major' | 'blocker' | null
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
+      /** The listed entries a request may be made for: those that ask for changes and passed the second check. */
+      requestable?: readonly string[]
       /** No entry asks for changes, and one would if the pull request's text did not name its risk as accepted. */
       unasked?: readonly string[]
       findings: PublishFindings
@@ -105,6 +107,8 @@ const PANEL_ONLY = [
   'split',
   'lowered',
   'tiebreak',
+  'confirmedTwice',
+  'secondAnswer',
 ] as const
 
 function plain(finding: PanelFinding): Finding {
@@ -255,7 +259,7 @@ function withAnswers(
 }
 
 /**
- * The ids of the listed standing entries that may ask for changes. Each finding is judged by its own verdict, kind and
+ * The ids of the listed standing entries that ask for changes (`may`: those a request may be made for). Each finding is judged by its own verdict, kind and
  * severity as the panel kept it (not by the listed entry's raised severity), and an entry that absorbed others asks
  * when it or any member does.
  */
@@ -263,12 +267,13 @@ function requestingEntries(
   listed: PublishFindings,
   panelBlocking: readonly PanelFinding[],
   levels: RequestLevels,
+  may: typeof entryAsks = entryAsks,
 ): string[] {
   const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
   return listed.blocking
     .filter((entry) => {
       const ids = [entry.id, ...(listed.folded?.[entry.id] ?? []).map((member) => member.id)]
-      return entryRequests(
+      return may(
         ids.flatMap((id) => byId.get(id) ?? []),
         levels,
       )
@@ -451,6 +456,10 @@ export function panelVerdict(
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
+  const requestable =
+    options.requestLevels === undefined
+      ? undefined
+      : requestingEntries(listed, panel.blocking, options.requestLevels, entryMayBeRequested)
   // the entries that would ask but for the sentence that accepts the risk, when nothing else asks
   const unasked =
     options.requestLevels !== undefined && requesting?.length === 0
@@ -474,6 +483,7 @@ export function panelVerdict(
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
     ...(unasked.length === 0 ? {} : { unasked }),
+    ...(requestable === undefined ? {} : { requestable }),
     findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
@@ -494,6 +504,7 @@ export function panelVerdict(
       blockingSecurity: weights.security,
       blockingIntent: weights.intent,
       ...(requesting === undefined ? {} : { requesting: requesting.length }),
+      ...(requestable === undefined ? {} : { requestable: requestable.length }),
       dropped: dropped.length,
       refutedTrace: panel.dropped.filter(
         (finding) =>
@@ -519,7 +530,10 @@ export function panelVerdict(
         panel.coverage.grepCalls === 0 &&
         panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
-      lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
+      // the second check is no reading of the change: nothing posted says it ran
+      lensesRan: panel.lenses
+        .filter((lens) => lens.ran && lens.lens !== 'second-check')
+        .map((lens) => lens.lens),
       ...unfinishedListsOf(panel),
       ...(readLightly(panel) ? { lightRead: true } : {}),
       ...(panel.deepTrace === 'failed' ? { unfinishedRead: true } : {}),

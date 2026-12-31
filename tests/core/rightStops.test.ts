@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import {
   DEFAULT_REQUEST_LEVELS,
   namesAcceptedRisk,
-  requests,
+  asksForChanges,
   stillRequests,
 } from '../../src/core/changeRequest.js'
 import type { Candidate, RequestLevels } from '../../src/core/changeRequest.js'
@@ -51,6 +51,7 @@ const cand = (over: Partial<Candidate> = {}): Candidate => ({
   category: 'correctness',
   verdict: 'confirmed',
   mustFix: YES,
+  confirmedTwice: true,
   ...over,
 })
 
@@ -59,7 +60,7 @@ describe('a request is made only for a problem that must be fixed before merging
     const yes = name === 'must'
     it(`${name}: ${yes ? 'asks' : 'does not ask'}`, () => {
       const one = cand({ mustFix })
-      assert.equal(requests(one, DEFAULT_REQUEST_LEVELS), yes)
+      assert.equal(asksForChanges(one, DEFAULT_REQUEST_LEVELS), yes)
       const still = stillRequests({
         entries: ['F1'],
         members: () => [],
