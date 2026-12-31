@@ -754,6 +754,16 @@ function askingFindings(input: DecisionInput, levels: RequestLevels): readonly A
   })
 }
 
+/** Why the second check kept a request from being made: the accepted risk, where that is all it held against any finding. */
+function notAgreedSentence(input: DecisionInput, secondCheck: 'done' | 'failed'): string {
+  if (secondCheck === 'failed') return SECOND_CHECK_UNFINISHED_SENTENCE
+  const asking = input.requests === undefined ? [] : askingFindings(input, input.requests.levels)
+  const byId = new Map(input.panel.blocking.map((finding) => [finding.id, finding]))
+  return asking.length > 0 && asking.every(({ id }) => byId.get(id)?.secondAnswer === 'accepted')
+    ? ACCEPTED_RISK_SENTENCE
+    : SECOND_CHECK_REFUSED_SENTENCE
+}
+
 /**
  * The findings the second check is to judge: those this review's request would rest on, if every one passed it. Empty
  * when no request would be made, asked of the very decision the step publishes by, so that no pass is paid for.
@@ -1196,12 +1206,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
     (verdict.verdict.requestable ?? 0) === 0 &&
     (verdict.verdict.requesting ?? 0) > 0 &&
     wouldRequest(verdict.verdict.requesting ?? 0)
-      ? {
-          unagreed:
-            input.panel.secondCheck === 'done'
-              ? SECOND_CHECK_REFUSED_SENTENCE
-              : SECOND_CHECK_UNFINISHED_SENTENCE,
-        }
+      ? { unagreed: notAgreedSentence(input, input.panel.secondCheck) }
       : {}),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }

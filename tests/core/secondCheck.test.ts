@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  ACCEPTED_RISK_SENTENCE,
   DEFAULT_REQUEST_LEVELS,
   SECOND_CHECK_REFUSED_SENTENCE,
   SECOND_CHECK_UNFINISHED_SENTENCE,
@@ -219,6 +220,34 @@ describe('the owner is told when the second check is the only reason there is no
       assert.doesNotMatch(body, /second check/)
     })
   }
+
+  it('gives the accepted-risk sentence when that alone kept the second check from agreeing', async () => {
+    const answered = async (second: (id: string) => 'accepted' | undefined) => {
+      const run = unmarked(outcomeOf({ kept: [blocker('b1'), { ...blocker('b2'), title: 'two' }] }))
+      const t = build({
+        ...ASKING,
+        outcome: {
+          ...run,
+          panel: {
+            ...run.panel,
+            secondCheck: 'done',
+            blocking: run.panel.blocking.map((finding) => {
+              const given = second(finding.id)
+              return given === undefined ? finding : { ...finding, secondAnswer: given }
+            }),
+          },
+        },
+      })
+      const step = await t.step()
+      assert.equal(t.w.changed().length, 0)
+      return step.notification?.summary ?? ''
+    }
+    const all = await answered(() => 'accepted')
+    assert.ok(all.includes(ACCEPTED_RISK_SENTENCE), all)
+    assert.doesNotMatch(all, /second check/)
+    const one = await answered((id) => (id === 'b1' ? 'accepted' : undefined))
+    assert.ok(one.includes(SECOND_CHECK_REFUSED_SENTENCE), one)
+  })
 
   it('says nothing where no check ran, or where something else stops the request too', async () => {
     for (const given of [

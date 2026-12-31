@@ -2681,6 +2681,7 @@ async function runPasses(
     ])
     const answer = ran.ok ? parseVerdicts(ran.value.text, shown) : null
     const agreed = new Set<string>()
+    const accepted = new Set<string>()
     if (ran.ok) {
       const opened = filesRead(ran.value.toolCalls, spellings)
       for (const [index, finding] of order.entries()) {
@@ -2697,7 +2698,8 @@ async function runPasses(
           (deletedInFull(finding.path, about.diff) ||
             (!unopenable(finding) && opened.has(comparablePath(finding.path))))
         ) {
-          agreed.add(finding.id)
+          if (accepts(given.acceptedQuote)) accepted.add(finding.id)
+          else agreed.add(finding.id)
         }
       }
     } else {
@@ -2711,6 +2713,7 @@ async function runPasses(
     }
     for (const finding of now.blocking) {
       if (agreed.has(finding.id)) finding.confirmedTwice = true
+      if (accepted.has(finding.id)) finding.secondAnswer = 'accepted'
     }
     lensRecords.push(
       ran.ok && answer?.ok === true

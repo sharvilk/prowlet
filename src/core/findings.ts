@@ -236,6 +236,11 @@ export type Finding = {
   /** A second, separate check agreed that it asks for changes. Set for this review only; never carried to a later one. */
   confirmedTwice?: true
   /**
+   * The second check judged it and did not agree. `accepted`: it agreed on the problem, but quoted a sentence of the
+   * title or description that accepts the risk. Absent with no `confirmedTwice`: no second check judged it.
+   */
+  secondAnswer?: 'accepted'
+  /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the
    * rules in `noteAside.ts` ever sets the finding aside.

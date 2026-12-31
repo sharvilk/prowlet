@@ -2488,6 +2488,7 @@ answers must agree before one is made.
       ▼
  for each finding: confirmed, by code, the severity still at its kind's level, must be fixed before merging,
       │            its file opened, a reason given ─► `confirmedTwice: true`; anything else ─► no mark
+      │            all of that, but it quotes a sentence accepting the risk ─► `secondAnswer: accepted`, no mark
       ▼
  the mark is all it adds: no verdict, severity, text, `mustFix`, approval or listed finding changes
 ```
@@ -2507,7 +2508,8 @@ not carried: a later review asks again, and a finding stored without it makes no
 When the check is the only reason there is no request (the same review with every asking finding agreed would ask, and
 the request's last look would let it through), the owner is told in the notice, `prowlet log` and the pull request's
 page: "PRowlet did not ask for changes because a second check did not agree, so that is your call." or "... did not
-finish, ...". Nothing of it is posted on GitHub.
+finish, ...". Where the check agreed on every asking finding but quoted a sentence accepting each one's risk, the owner
+is told the accepted-risk sentence instead. Nothing of it is posted on GitHub.
 
 **Making a request and keeping one are judged differently.** Making one stops somebody's work, so no answer to "must
 this be fixed before merging?" is a no. A request that already stands lets a problem it lists go on that ground only

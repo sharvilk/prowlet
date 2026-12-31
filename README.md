@@ -868,7 +868,8 @@ written:
   never put to the verifier and a finding you dismissed or a note of yours set aside do not count), and the review has
   nothing that sends it to you instead (a fork, an author who is not trusted, a safety-scan hit and the other hand-overs
   of [What it posts](#what-it-posts) still win);
-- the second check agreed on that finding;
+- the second check agreed on that finding, and did not quote a sentence of the title or description that names its risk
+  as accepted;
 - the repository's own exact entry says `request_changes = true` and `publish = "post"`, and PRowlet is not paused;
 - your switch is on (`prowlet request-changes status`);
 - no request of PRowlet's own already stands on the pull request (one request stands per pull request, and a review of a

@@ -5222,6 +5222,21 @@ describe('runPanel: the second check before a request for changes', () => {
     })
   }
 
+  it('is not an agreement where it quotes the sentence that accepts the risk', async () => {
+    const said = 'A retry may send the same mail twice, and we accept that.'
+    const { deps } = setup([...first, answer({ accepted_in_text: said })])
+    const panel = panelOf(await runPanel(deps, { ...request, body: said }, withHook()))
+    assert.equal(panel.blocking[0]?.confirmedTwice, undefined)
+    assert.equal(panel.blocking[0]?.secondAnswer, 'accepted')
+    assert.equal(panel.secondCheck, 'done')
+  })
+
+  it('counts an agreement whose quote stands nowhere in the text', async () => {
+    const { deps } = setup([...first, answer({ accepted_in_text: 'we accept that risk entirely' })])
+    const panel = panelOf(await runPanel(deps, request, withHook()))
+    assert.equal(panel.blocking[0]?.confirmedTwice, true)
+  })
+
   it('gives no mark when it runs out of time', async () => {
     const { deps } = setup([...first, { stdout: '', over: { timedOut: true } }])
     const panel = panelOf(await runPanel(deps, request, withHook()))

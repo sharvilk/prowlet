@@ -108,6 +108,7 @@ const PANEL_ONLY = [
   'lowered',
   'tiebreak',
   'confirmedTwice',
+  'secondAnswer',
 ] as const
 
 function plain(finding: PanelFinding): Finding {
