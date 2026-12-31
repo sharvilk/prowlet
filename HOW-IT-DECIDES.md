@@ -55,7 +55,7 @@ block as before.
 **Why.** "The text names six kinds, the code handles five" is worth a comment and seldom worth waiting for. This rests on
 little evidence: four such findings, all of which both models let follow.
 
-**Not released yet.** A minor open question about the mismatch is a plain minor question: it can follow the merge when
+**Released in 0.1.0-beta.32.** A minor open question about the mismatch is a plain minor question: it can follow the merge when
 the check answered "no". With "yes", or with no answer, it still holds, as do a major one and one about security. **Why.** The less
 certain finding held harder than the confirmed one: one such question, answered "can follow" each time, held one pull
 request three times.
@@ -79,7 +79,7 @@ nits out of the way, 10 with both.
 
 ### A file about secrets is not a secrets file
 
-**Not released yet.** A document named for secrets, such as `docs/SECRETS.md` or `credentials.rst`, is decided like any
+**Released in 0.1.0-beta.32.** A document named for secrets, such as `docs/SECRETS.md` or `credentials.rst`, is decided like any
 other document. Every other file so named still always needs you: source, scripts and tests (`secrets.py`,
 `credentials.ts`), data, keys and `.env` files, and a name with more than the document's ending (`secrets.env.md`). So
 does everything in a `secrets/`, `.secrets/`, `.aws/` or `.ssh/` folder. The security scrutiny still looks at such a
@@ -97,7 +97,7 @@ check, or about what the pull request says it does (a minor one of those is deci
 
 **Why.** A reviewer who holds back every approval for a small remark is one people stop asking.
 
-**Not released yet.** A minor open question about whether the pull request does what it says counts as one minor, like
+**Released in 0.1.0-beta.32.** A minor open question about whether the pull request does what it says counts as one minor, like
 any other plain minor question, unless it is also about security. It can follow the merge, as a
 minor finding of that kind already could.
 
@@ -127,15 +127,15 @@ merge, and reopened at the same commit the request still stands. After the pull 
 `keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss. **Since 0.1.0-beta.31:** a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
 read again for the new base, once, and that review decides.
 
-**Not released yet.** A request also needs the answer that the problem must be fixed before merging. Without that answer
+**Released in 0.1.0-beta.32.** A request also needs the answer that the problem must be fixed before merging. Without that answer
 none is made. One that already stands lets a problem go on this ground only when a later review answers that it can
 follow, after a change if it had answered otherwise. **Why.** A confirmed problem that can wait is worth a comment, not
 a stop.
 
-**Not released yet.** Every Comment written while a request stands says that it stands, also when that review would not
+**Released in 0.1.0-beta.32.** Every Comment written while a request stands says that it stands, also when that review would not
 have made one. **Why.** The author must not take a plain Comment to mean the request is gone.
 
-**Not released yet.** When the title or description has a sentence naming that very risk as accepted or left on purpose,
+**Released in 0.1.0-beta.32.** When the title or description has a sentence naming that very risk as accepted or left on purpose,
 PRowlet makes no request for it, and tells you that it is your call when that sentence is the only reason there is no
 request. The sentence must stand there word for word. The
 finding is posted and holds the approval as before. **Why.** The author may have decided knowingly, and you should judge
@@ -186,7 +186,7 @@ the first look would then go unread.
 
 ### A bot is an author like any other
 
-**Not released yet.** Dependabot, an agent app or any other bot that asks for your review is reviewed, commented on,
+**Released in 0.1.0-beta.32.** Dependabot, an agent app or any other bot that asks for your review is reviewed, commented on,
 asked for changes and approved by the same rules as a person, unless it comes from a fork, which stays with you.
 Changes to dependencies, workflows, secrets and migrations need you, whoever opened them.
 
@@ -238,11 +238,11 @@ money limit they share what is left, each given at least what one pass needs whi
 first starts where it could leave less than $2.50 for the checks that follow: those can lose the whole review, a file
 left unread costs only the approval. A file skipped twice stays unread and the review says so.
 
-**Not released yet.** A file too large for one Read (over 48 KB, or changed past line 2000) is asked for by the lines
+**Released in 0.1.0-beta.32.** A file too large for one Read (over 48 KB, or changed past line 2000) is asked for by the lines
 that changed, with the `offset` and `limit` worked out by code. **Why.** A large file with a few changed lines stayed
 unread and was the only thing in the way. One with more changed places than 8 calls can hold stays unread.
 
-**Not released yet.** Where Claude Code says a Read returned less than it was asked for (the first page of a file too
+**Released in 0.1.0-beta.32.** Where Claude Code says a Read returned less than it was asked for (the first page of a file too
 long for one Read, or nothing from past its end), only the lines that came back count, and nothing when it does not say
 how many. **Why.** Such a Read reports success, and counting it as the whole file would let an approval rest on lines
 nobody saw.
@@ -290,7 +290,7 @@ still there, or unsure. An approval is meant to come from problems being fixed, 
 **Measured:** 0.1.0-beta.19 reads fixes better. Of 78 findings carried over from earlier reviews on the day it came out,
 before it did, 65 were in fact fixed or not true; of the 37 after that, 3.
 
-**Not released yet.** The new commit has to stand still for five minutes before the follow-up is queued (it was ten),
+**Released in 0.1.0-beta.32.** The new commit has to stand still for five minutes before the follow-up is queued (it was ten),
 the same as for a first review. **Why.** A follow-up is often what a merge waits for, and takes 8 minutes itself
 (median). On 70 pull requests of one person, 4 of 20 were merged within 15 minutes of their last commit and 8 within
 30. The price: 30 of 191 pushes were followed by another between 5 and 15 minutes later, so some follow-ups are now
@@ -397,7 +397,7 @@ the pull request's checkout. Hooks your organisation manages still run.
 
 ### A call to a tool that does not exist is a slip
 
-**Not released yet.** Claude sometimes writes its answer as a call to a tool named `json` or `},{`. Claude Code answers
+**Released in 0.1.0-beta.32.** Claude sometimes writes its answer as a call to a tool named `json` or `},{`. Claude Code answers
 that there is no such tool. It is counted and holds nothing. A call to any real tool the review was not given, or to a
 name that could be one, still sends the pull request to you.
 
