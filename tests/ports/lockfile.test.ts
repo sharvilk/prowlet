@@ -150,17 +150,34 @@ describe('the single-instance lock', () => {
 
   it('two processes finding the same stale lock: the slow one does not remove the fast one’s fresh lock', async () => {
     await leave(formatLock({ pid: 999999, started: STARTED }))
-    const slowTable = (delayMs: number): ProcessPort => ({
+    // The order is made by events, not by delays: the slow one has judged the lock stale and is asking about its process
+    // while the fast one replaces it, from start to end.
+    let nowAsking = (): void => undefined
+    const asking = new Promise<void>((resolve) => (nowAsking = resolve))
+    let nowReplaced = (): void => undefined
+    const replaced = new Promise<void>((resolve) => (nowReplaced = resolve))
+    const tableOf = (askedAboutStale: () => Promise<void>): ProcessPort => ({
       run: async (_file, args) => {
         const pid = Number(args[1])
-        if (pid === 999999) await new Promise((r) => setTimeout(r, delayMs))
-        return pid === 999999 ? ran(1, '') : ran(0, `${STARTED} node\n`)
+        if (pid !== 999999) return ran(0, `${STARTED} node\n`)
+        await askedAboutStale()
+        return ran(1, '')
       },
     })
-    const [a, b] = await Promise.all([
-      lockAt(slowTable(80), SELF).acquire(),
-      lockAt(slowTable(10), 501).acquire(),
-    ])
+    const slow = lockAt(
+      tableOf(() => {
+        nowAsking()
+        return replaced
+      }),
+      SELF,
+    ).acquire()
+    await asking
+    const b = await lockAt(
+      tableOf(() => Promise.resolve()),
+      501,
+    ).acquire()
+    nowReplaced()
+    const a = await slow
     assert.equal([a, b].filter((r) => r.ok).length, 1)
     assert.deepEqual(b, { ok: true, release: (b as { release: unknown }).release })
     assert.deepEqual(a, { ok: false, heldBy: 501 })
