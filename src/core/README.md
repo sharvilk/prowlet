@@ -674,7 +674,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, follow-up check 1.5, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, follow-up check 1.5, cross-examination 1.5, verifier 2, tie-break 2, second check 2, reading 1; the reading pass is last, so it is given what is left).
 
 Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
 of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
@@ -2449,24 +2449,65 @@ like any other, posted with its severity.
 
 ### Which findings may request changes (`changeRequest.ts`)
 
-`changeRequest.ts` decides which findings may ask for changes, and the verdict counts them (`verdict.requesting`, and the
-listed entries' ids in `findings.requesting`); the request path ([Requesting changes](#requesting-changes)) acts on that
+`changeRequest.ts` decides which findings ask for changes (`asksForChanges`, one check) and for which a request may be
+made (`mayBeRequested`: it asks and carries `confirmedTwice`). The verdict counts both (`verdict.requesting` and
+`verdict.requestable`); `findings.requesting` holds the ids of the entries that ask, and in a review that does ask for
+changes, only of those the request rests on. The request path ([Requesting changes](#requesting-changes)) acts on that
 count. The request call is on its own gated object, `app.requestWriter(gate)`: `command-turn.ts` asks the port for it,
 `publishStep.ts` only carries it to the publisher beside the approval path's writer (it does not name the call), and the
 publisher is the one file that names `createChangesReview`. The object the publish step and the head-move pass hold for
 everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look before a request is written:
-the same decision over the levels as they are now and without the findings a live dismissal covers.
+the same decision, with the second check, over the levels as they are now and without the findings a live dismissal covers.
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
                       intent    (the intent lens, or tagged as an unmet claim, at any severity)    second
                       other                                                         the rest
      │
-     └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
+     └─ asksForChanges(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
                           AND  severity is at least the level
                           AND  the verifier answered "it must be fixed before merging" (mustFix.must === true)
                           AND  no sentence of the title or description names this risk as accepted (acceptedInText)
+                                   │
+                                   ├─► keeping a request, taking it back, approval: this is the whole rule
+                                   └─ mayBeRequested: AND  confirmedTwice, the second check agreed
+                                          └─► making a request: the decision, and the last look
 ```
+
+#### The second check
+
+A request stops somebody's merge, and the refuter does not always answer the same question the same way, so two separate
+answers must agree before one is made.
+
+```text
+ the review is finished (after the second trace too)
+      │  something confirmed must be fixed, and `wouldRequest` names findings (else: no pass, no cost)
+      ▼
+ one `second-check` pass: the refuter's own prompt over those findings only, shuffled and relabelled, at the severity
+      │  the first check settled; the tie-break's model and effort; the verifier's time limit; what is left of the budget
+      ▼
+ for each finding: confirmed, by code, the severity still at its kind's level, must be fixed before merging,
+      │            its file opened, a reason given ─► `confirmedTwice: true`; anything else ─► no mark
+      ▼
+ the mark is all it adds: no verdict, severity, text, `mustFix`, approval or listed finding changes
+```
+
+`wouldRequest` (`publishStep.ts`) answers with the decision the step publishes by, taking every asking finding as
+agreed. It names nothing unless the repository posts and asks for changes, the owner's switch is on, the review is not
+limited to comments, the pull request is not the owner's own, no request of PRowlet's stands or is stuck, the owner
+dismissed none, and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
+a yes: the check is harmless to pay for and the last look decides.
+
+The pass is not run for a merged or closed pull request, with less money left than the smallest pass gets, or when the
+head moved. In the last two cases, and when it fails, times out or cannot be read, `PanelResult.secondCheck` is `failed`
+and the review is a Comment. A usage limit, a pause, a shutdown or a broken sandbox rule during it ends the review, as
+during the second trace. It is never taken from kept passes. The mark is stored with the finding of that review and is
+not carried: a later review asks again, and a finding stored without it makes no request.
+
+When the check is the only reason there is no request (the same review with every asking finding agreed would ask, and
+the request's last look would let it through), the owner is told in the notice, `prowlet log` and the pull request's
+page: "PRowlet did not ask for changes because a second check did not agree, so that is your call." or "... did not
+finish, ...". Nothing of it is posted on GitHub.
 
 **Making a request and keeping one are judged differently.** Making one stops somebody's work, so no answer to "must
 this be fixed before merging?" is a no. A request that already stands lets a problem it lists go on that ground only
@@ -4335,7 +4376,8 @@ and the findings themselves.
       │               review should not have used, reasons, STOP, files the repository holds for the owner, a moved head)
       ▼  a REVISE, posting, the entry asks, verdict.requesting > 0
       ├─ a request of PRowlet's own stands ─────────► comment (requestStands: the Comment says it still stands)
-      ├─ the owner's switch on, none standing ──────► request-changes
+      ├─ the owner's switch on, none standing,
+      │  verdict.requestable > 0 (two checks) ──────► request-changes
       └─ the owner's switch off, the ledger unreadable or a row still being written ─► the Comment of today
       ▼
  publishStep ─ a review already there for this head? (a Comment, an approval, a request an earlier attempt wrote) ─► recorded, nothing written
@@ -4358,7 +4400,7 @@ and the findings themselves.
 | `request_changes` and the three levels | the repository's own exact entry (an `owner/*` entry may not say `true`, nor give a level); read at the start of the turn and again at the last look | no request (a draft where the configuration is unreadable) |
 | `publish = "post"` | the same entry; a paused queue drafts | no request |
 | the owner's switch (`prowlet request-changes`) | `requestChangesOff` in the state database; a value that is not exactly `false` is off | no request |
-| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, `mustFix.must`, `acceptedInText`, kind and severity (see "Which findings may request changes") | not a request |
+| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, `mustFix.must`, `confirmedTwice`, `acceptedInText`, kind and severity (see "Which findings may request changes") | not a request |
 | a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
 | a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
 | a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, until the owner asks for a review (the ask lifts it); a review that is itself the owner's ask is held by it too when the ask could not lift it (the look failed, or the ask was refused) | `owner_dismissed_request` |
@@ -8269,6 +8311,9 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │                          nobody verified stays a nit; no member let stand ─► not settled, stays split
         │  settled as a nit ─► members become nits, marked lowered (hold an approval only with `lowered_holds_approval = true`)
         │  not settled / the pass failed ─► the unit stays split ─► counted at its higher severity, `severity_split` listed
+        ▼
+ (after the gate, and the second trace where one ran: the second check, only when the review would ask for changes;
+  see "The second check")
         ▼
  code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
         ▼

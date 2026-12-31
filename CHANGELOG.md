@@ -12,6 +12,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A request for changes needs two separate checks to agree. When a review would ask for changes, one more pass checks
+  those findings again, and only what both confirm is asked for. Otherwise the review is a Comment and you are told why.
+  A request that already stands is kept and taken back as before.
+
+### Changed
+
 - A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
 - A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
   `[rereview] quiet_minutes`.

@@ -174,7 +174,6 @@ export const TRIGGERED: Readonly<Record<string, readonly [string, string]>> = {
   'top-up': ['top-up', 'files were still unread'],
   followup: ['follow-up', 'an earlier review left findings to check'],
   tiebreak: ['tie-break', 'two passes disagreed'],
-  'second-check': ['second check', 'before asking for changes'],
   'deep-trace': ['second trace', 'before an approval'],
   lighter: ['tests and documents, lighter', BIG],
   skimmed: ['recorded data, samples', BIG],

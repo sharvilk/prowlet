@@ -35,13 +35,17 @@
 //        ▼
 //   the trace again at that effort, on the same head and the same prompt ─► what it adds is cross-examined, verified
 //   and tie-broken like any other finding ─► decideGate again
+//        │   would the review ask for changes (`wouldRequest`)?
+//        ▼
+//   second check: the refuter's prompt again, in a fresh run, over the findings the request would rest on; where it
+//     agrees the finding is marked `confirmedTwice`, and it changes nothing else
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. A lens, the cross-examination or the
 // refuter that ended normally with an answer that cannot be read is first asked once more (at most two such passes in
 // a review), and the second answer alone is judged. The exceptions are the trace, the
 // second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
-// top-up, the second try of the follow-up check and of the refuter, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
+// top-up, the second try of the follow-up check and of the refuter, the second check, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
