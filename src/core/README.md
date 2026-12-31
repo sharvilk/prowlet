@@ -2532,8 +2532,8 @@ not carried: a later review asks again, and a finding stored without it makes no
 
 When the check is the only reason there is no request (the same review with every asking finding agreed would ask, and
 the request's last look would let it through), the owner is told in the notice, `prowlet log` and the pull request's
-page: "PRowlet did not ask for changes because a second check did not agree, so that is your call." or "... did not
-finish, ...". Where the check agreed on every asking finding but quoted a sentence accepting each one's risk, the owner
+page: "PRowlet did not ask for changes because a second check did not agree, so that is your call." or "... because no
+second check finished, ...". Where the check agreed on every asking finding but quoted a sentence accepting each one's risk, the owner
 is told the accepted-risk sentence instead. Nothing of it is posted on GitHub.
 
 **Making a request and keeping one are judged differently.** Making one stops somebody's work, so no answer to "must
