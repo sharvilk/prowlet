@@ -217,7 +217,10 @@ const CASES: Readonly<Record<string, string>> = {
     passes: passes(1, 2),
   }),
   'one-comment-not-ranked': review({ unranked: true, canWait: [LIMIT], passes: passes(1) }),
-  'request-taken-back': takenBack('request', 'the new commit no longer has the problems it listed'),
+  'request-taken-back': takenBack(
+    'request',
+    'the new commit no longer has the problems it rested on',
+  ),
   'approval-taken-back': takenBack('approval', 'there are new commits since'),
   'needs-a-person-safety-scan': review({
     scan: { places: [{ path: 'src/car/brake.ts', line: 76 }], more: 0 },

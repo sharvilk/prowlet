@@ -261,7 +261,7 @@ export function unfinishedNote(lenses: readonly NotedLens[]): string {
       ? '; the tie-break reading did not finish, so the findings the readings rated differently stayed split'
       : '') +
     (failed('second-check')
-      ? '; the second check did not finish, so no request for changes rests on what it was asked about'
+      ? '; the second check did not finish, so what it was asked about stands as one check left it'
       : '') +
     (failed('followup')
       ? '; the follow-up reading did not finish, so every earlier finding stayed open'

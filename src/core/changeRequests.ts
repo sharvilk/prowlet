@@ -466,11 +466,11 @@ const REASON_OF: Readonly<Record<ClearWhy, RequestWithdrawReason>> = {
 /** The fixed words of the history line for a request taken back. */
 export const CLEARED_LINES: Readonly<Record<ClearWhy, string>> = {
   fixed:
-    'PRowlet took back its request for changes: the new commit no longer has the problems it listed',
+    'PRowlet took back its request for changes: the new commit no longer has the problems it rested on',
   owner_dismissed:
     'PRowlet took back its request for changes: you dismissed the findings it rested on',
   can_follow:
-    'PRowlet took back its request for changes: none of the problems it listed is a reason to ask for changes now',
+    'PRowlet took back its request for changes: none of the problems it rested on is a reason to ask for changes now',
   stopped:
     'PRowlet took back its request for changes: it was told to stop requesting changes on this pull request',
 }

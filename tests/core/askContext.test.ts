@@ -895,7 +895,7 @@ describe("PRowlet's own request for changes in the chat's facts", () => {
     assert.equal(context.changeRequest?.stands, false)
     assert.match(
       split(renderAskContext(context)).outside,
-      /request taken back; .*is taken back: the problems it listed/,
+      /request taken back; .*is taken back: the problems it rested on/,
     )
   })
 

@@ -1,6 +1,6 @@
 ### 🟡 Nothing has to be fixed first
 
-The earlier request for changes is taken back: the problems it listed are not in this commit. There is one small comment on the code that can wait.
+The earlier request for changes is taken back: the problems it rested on are not in this commit. There is one small comment on the code that can wait.
 
 <details>
 <summary>About this review · all 12 files read in full</summary>

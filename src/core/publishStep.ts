@@ -1743,13 +1743,13 @@ function recorded(
 /** How a review took the request back: its problems are gone, or none of them is a reason to ask now. */
 type TookBack = 'gone' | 'can_follow'
 
-/** The history sentence of a review that took PRowlet's own request for changes back because nothing it listed still asks. */
+/** The history sentence of a review that took PRowlet's own request for changes back because nothing it rested on still asks. */
 const TOOK_BACK_LATER_EVENT =
-  'took back its request for changes: none of the problems it listed is a reason to ask for changes now'
+  'took back its request for changes: none of the problems it rested on is a reason to ask for changes now'
 
 /** The history sentence of a review that took PRowlet's own request for changes back first. */
 const TOOK_BACK_EVENT =
-  'took back its request for changes: this commit no longer has the problems it listed'
+  'took back its request for changes: this commit no longer has the problems it rested on'
 
 /** For a sensitive change, which kind of file it touched, appended to the owner's reason. */
 const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
