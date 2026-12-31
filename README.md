@@ -878,7 +878,8 @@ written:
 - you did not dismiss the finding, and the repository's entry still asks, since the review began.
 
 If the last look says no, or anything it needs cannot be read, the review goes out as the Comment it would have been, and
-you are told why ("Not requested because: ..."). A request never stands beside an approval: while one stands, PRowlet does
+you are told why ("Not requested because: ..."). You are told that too where your switch, a dismissal of yours or a stuck
+request is what bars it, and then the second check is not run. A request never stands beside an approval: while one stands, PRowlet does
 not approve, and a review that takes it back can approve in the same breath.
 
 What the author sees is one review that requests changes, titled "🔴 Changes requested". Its first sentence says how

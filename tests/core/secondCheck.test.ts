@@ -15,9 +15,14 @@ import {
 import { asksInRecord } from '../../src/core/changeRequests.js'
 import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
-import { wouldRequest } from '../../src/core/publishStep.js'
+import {
+  NOT_REQUESTED_SUMMARIES,
+  REQUEST_DISMISSED_SENTENCE,
+  wouldRequest,
+} from '../../src/core/publishStep.js'
+import { REQUEST_NOT_MADE_PREFIX } from '../../src/core/notifications.js'
 import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
-import { HEAD, JOB, NOW, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
+import { HEAD, JOB, NOW, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
 import type { PanelRun } from '../panelFixtures.js'
@@ -301,6 +306,7 @@ describe('when a second check is paid for', () => {
       { ownerDismissed: 'throws' },
       { requestSwitchLater: 'throws' },
       { pull: 'throws' },
+      { commitsFlaky: Array<'throws'>(12).fill('throws') },
     ] satisfies Setup[]) {
       assert.equal((await ask(over)).length, 1, JSON.stringify(over))
     }
@@ -464,4 +470,38 @@ describe('a request never goes on for a problem only one check confirmed', () =>
       })
     }
   })
+})
+
+/** No check runs where the ledger or the switch bars a request, so the findings carry no mark: the owner is still told why. */
+describe('the owner is told what bars a request, without a second check', () => {
+  const run = async (over: Setup, outcome = unmarked(outcomeOf({ kept: [blocker()] }))) => {
+    const t = build({ ...ASKING, outcome, ...over })
+    const step = await t.step()
+    assert.equal(t.w.changed().length, 0)
+    return step.notification?.summary ?? ''
+  }
+  const BARS: [string, Setup, string][] = [
+    ['the owner dismissed the last one', { ownerDismissed: true }, REQUEST_DISMISSED_SENTENCE],
+    [
+      'one is stuck',
+      { requestStuck: true },
+      `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES.request_refused_before}.`,
+    ],
+    [
+      'the switch went off',
+      { requestSwitchLater: false },
+      `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES.owner_switch_off}.`,
+    ],
+  ]
+  for (const [name, over, sentence] of BARS) {
+    it(`says it where ${name}`, async () => {
+      const summary = await run(over)
+      assert.ok(summary.includes(sentence), summary)
+    })
+
+    it(`says nothing of it where ${name} and nothing asks`, async () => {
+      const summary = await run(over, outcomeOf({ kept: [major()] }))
+      assert.ok(!summary.includes(sentence), summary)
+    })
+  }
 })

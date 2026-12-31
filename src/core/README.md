@@ -2512,7 +2512,11 @@ never carried.
 agreed. It names nothing unless the repository posts and asks for changes, the owner's switch is on, the review is not
 limited to comments, the pull request is not the owner's own, no request of PRowlet's stands (see below for one that
 does) or is stuck, the owner dismissed none, and the change adds no hidden character. A ledger, switch or pull request that cannot be read counts as
-a yes: the check is harmless to pay for and the last look decides.
+a yes: the check is harmless to pay for and the last look decides. A commit list that cannot be read is such a case too.
+
+Where the ledger or the switch bars the request (the owner dismissed the last one, one is stuck, the switch went off), no
+pass runs, and the owner is still told that reason as "Not requested because: ..." (or the dismissed sentence): the
+request's last look is taken as if the findings had been agreed, and only those three answers of it are passed on.
 
 The pass is not run for a merged or closed pull request, with less money left than the smallest pass gets, or when the
 head moved. In the last two cases, and when it fails, times out or cannot be read, `PanelResult.secondCheck` is `failed`

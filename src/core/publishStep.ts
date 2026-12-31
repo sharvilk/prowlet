@@ -732,6 +732,16 @@ function ledgerBar(requests: RequestGates): NotRequestedWhy | null {
   }
 }
 
+/** What the ledger or the owner's switch says when it, and nothing about the review, bars a new request. */
+const BARS = ['owner_switch_off', 'request_refused_before', 'owner_dismissed_request'] as const
+type Bar = (typeof BARS)[number]
+const isBar = (why: NotRequestedWhy): why is Bar => BARS.some((bar) => bar === why)
+
+/** A decision that stands on a pull request that could not be read: it is read again, so it is not a no. */
+const unreadFacts = (decision: Decision): boolean =>
+  decision.kind === 'needs-you' &&
+  (decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY)
+
 /** A gate that could not be read bars nothing here: a check paid for in vain is harmless, and the last look decides. */
 const barred = (why: NotRequestedWhy | null): boolean => why !== null && why !== 'unreadable'
 
@@ -786,7 +796,7 @@ async function holdingAlone(
   }
   try {
     const p = await plan({ ...input, panel })
-    if (p.own || !goesOutOnItsFindings(p)) return []
+    if (p.own || !(goesOutOnItsFindings(p) || unreadFacts(p.decision))) return []
     return (await takeBackStanding({ ...input, panel }, row)) === null ? [] : asking
   } catch {
     return []
@@ -828,8 +838,7 @@ export async function wouldRequest(
       // what stands was asked of the gates above
       requests: { ...requests, live: () => null },
     })
-    const unread = p.decision.kind === 'needs-you' && p.decision.reason === 'malformed_facts'
-    return unread || p.decision.kind === 'request-changes' ? asking : []
+    return unreadFacts(p.decision) || p.decision.kind === 'request-changes' ? asking : []
   } catch {
     return asking
   }
@@ -852,9 +861,7 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
   const { decision, verdict } = p
   if (decision.kind === 'approve') return true
   // The step reads the pull request and its commits again: a read that failed here is not a no.
-  if (decision.kind === 'needs-you') {
-    return decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY
-  }
+  if (decision.kind === 'needs-you') return unreadFacts(decision)
   if (decision.kind !== 'comment') return false
   // A rule PRowlet cannot judge on the base branch: no approval can come of this review, so no second reading is paid for.
   if (p.state?.mergeGates === true) return false
@@ -923,6 +930,10 @@ type Plan = {
   /** A request was not made only because the pull request's text names the risk as accepted: the owner is told. */
   /** The entries that would ask for changes but for the text that accepts their risk, where a request would be made. */
   unasked?: readonly string[]
+  /** A request would be made, were it agreed, and no second check ran: the ledger or the switch may be why. */
+  unchecked?: true
+  /** What the ledger or the switch said, where that is why no check ran and no request is made. */
+  barred?: Bar
   /** The sentence for a request that would be made but for the second check, which did not agree or did not finish. */
   unagreed?: string
   /**
@@ -1239,12 +1250,13 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(verdict.unasked !== undefined && wouldRequest(verdict.unasked.length)
       ? { unasked: verdict.unasked }
       : {}),
-    ...(input.panel.secondCheck !== undefined &&
-    requestable === null &&
+    ...(requestable === null &&
     (verdict.verdict.requestable ?? 0) === 0 &&
     (verdict.verdict.requesting ?? 0) > 0 &&
     wouldRequest(verdict.verdict.requesting ?? 0)
-      ? { unagreed: notAgreedSentence(input, input.panel.secondCheck) }
+      ? input.panel.secondCheck === undefined
+        ? { unchecked: true as const }
+        : { unagreed: notAgreedSentence(input, input.panel.secondCheck) }
       : {}),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
@@ -2383,6 +2395,9 @@ function posted(
  * the second check. It is said only where a request would have been written otherwise: the request's last look lets
  * it through, the reviews read whole and hold no request of PRowlet's own that the ledger does not know, and the
  * ledger has no row for this commit. Anything in doubt is null, so nothing is claimed.
+ *
+ * Where no second check ran because the ledger or the switch bars a request, that is noted on the plan, to be told as
+ * the reason it was not requested.
  */
 async function onlyReasonNotAsked(
   input: PublishStepInput,
@@ -2391,7 +2406,7 @@ async function onlyReasonNotAsked(
   live: LivePull,
 ): Promise<string | null> {
   const sentence = p.unasked === undefined ? p.unagreed : ACCEPTED_RISK_SENTENCE
-  if (sentence === undefined || p.scanHold !== undefined) return null
+  if ((sentence === undefined && p.unchecked !== true) || p.scanHold !== undefined) return null
   // the look is taken as if the text accepted nothing and the second check had agreed
   const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => ({
     ...finding,
@@ -2404,8 +2419,10 @@ async function onlyReasonNotAsked(
       look,
       live,
     )
+    if (why !== null && p.unchecked === true && isBar(why)) p.barred = why
     const { requests, state } = input
-    if (why !== null || requests === undefined || state.login === null) return null
+    if (sentence === undefined || why !== null) return null
+    if (requests === undefined || state.login === null) return null
     if (requests.rowForHead()) return null
     const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
     const reviews = await lookAllReviews(input.http, repo, input.job.number)
@@ -3007,7 +3024,7 @@ async function liveEffect(
         undefined,
         result.notApproved,
         result.notApprovedSentence,
-        result.notRequested,
+        result.notRequested ?? p.barred,
         result.checksRunningOnly === true,
       )
     case 'approval_failed': {
