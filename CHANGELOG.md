@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.32] - 2026-12-30
+
 ### Changed
 
 - A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
