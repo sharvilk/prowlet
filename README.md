@@ -266,7 +266,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
 | refuter | some finding above a nit; once more for answers it gave without opening the file | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
-| second check | only a review that would request changes | as the tie-break | `[review] tiebreak_model`, `tiebreak_effort`; `[timeouts] verify_minutes` |
+| second check | only a review that would request changes | as the refuter | `[schedule] review_model`, `[review] effort`; `[timeouts] verify_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
 A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked

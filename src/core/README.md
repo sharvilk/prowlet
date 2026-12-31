@@ -2484,7 +2484,7 @@ answers must agree before one is made.
       │  something confirmed must be fixed, and `wouldRequest` names findings (else: no pass, no cost)
       ▼
  one `second-check` pass: the refuter's own prompt over those findings only, shuffled and relabelled, at the severity
-      │  the first check settled; the tie-break's model and effort; the verifier's time limit; what is left of the budget
+      │  the first check settled; the refuter's model, effort and time limit; what is left of the budget
       ▼
  for each finding: confirmed, by code, the severity still at its kind's level, must be fixed before merging,
       │            its file opened, a reason given ─► `confirmedTwice: true`; anything else ─► no mark

@@ -5170,19 +5170,30 @@ describe('runPanel: the second check before a request for changes', () => {
   const baseline = async (): Promise<PanelResult> =>
     panelOf(await runPanel(setup(first).deps, request))
 
-  it('marks a finding both checks agree on, on the tie-break model, from the same prompt', async () => {
+  it('marks a finding both checks agree on, on the refuter’s model and effort, from the same prompt', async () => {
     const { deps, calls, left } = setup([...first, answer()])
-    const panel = panelOf(await runPanel(deps, request, withHook()))
+    const panel = panelOf(
+      await runPanel(
+        deps,
+        request,
+        withHook({ model: 'sonnet', tiebreakModel: 'opus[1m]', tiebreakEffort: 'max' }),
+      ),
+    )
     assert.equal(panel.blocking[0]?.confirmedTwice, true)
     assert.equal(panel.secondCheck, 'done')
     assert.equal(left(), 0)
     assert.equal(stdinOf(calls[4]), stdinOf(calls[3]), 'it is told nothing of the first answer')
     assert.doesNotMatch(stdinOf(calls[4]), new RegExp(FIRST_REASON))
-    assert.ok(calls[4]?.args.includes('opus'))
-    assert.ok(calls[4]?.args.includes('xhigh'))
+    const asked = (at: number, flag: string): string | undefined =>
+      calls[at]?.args[calls[at].args.indexOf(flag) + 1]
+    for (const flag of ['--model', '--effort']) assert.equal(asked(4, flag), asked(3, flag))
+    assert.equal(asked(4, '--model'), 'sonnet')
     assert.deepEqual(panel.passRecords.at(-1)?.pass, 'second-check')
     assert.deepEqual(panel.lenses.at(-1)?.lens, 'second-check')
-    assert.deepEqual(rest(panel), rest(await baseline()))
+    const before = panelOf(
+      await runPanel(setup(first).deps, request, { ...DEFAULT_PANEL_OPTIONS, model: 'sonnet' }),
+    )
+    assert.deepEqual(rest(panel), rest(before))
     assert.deepEqual(inconsistencies(panel), [])
   })
 

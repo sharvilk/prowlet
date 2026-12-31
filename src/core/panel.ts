@@ -37,8 +37,8 @@
 //   and tie-broken like any other finding ─► decideGate again
 //        │   would the review ask for changes (`wouldRequest`)?
 //        ▼
-//   second check: the refuter's prompt again, in a fresh run, over the findings the request would rest on; where it
-//     agrees the finding is marked `confirmedTwice`, and it changes nothing else
+//   second check: the refuter's prompt again, in a fresh run on the refuter's model and effort, over the findings the
+//     request would rest on; where it agrees the finding is marked `confirmedTwice`, and it changes nothing else
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. A lens, the cross-examination or the
@@ -2676,16 +2676,9 @@ async function runPasses(
     const order = shuffled(asking, deps.rng)
     const shown = order.map((one, index) => ({ ...one, id: `F${index + 1}` }))
     const about = judging(shown.map((one) => one.path))
-    const ran = await run(
+    const ran = await run('second-check', disprovePrompt(about, shown), options.verifyTimeoutMs, [
       'second-check',
-      disprovePrompt(about, shown),
-      options.verifyTimeoutMs,
-      ['second-check'],
-      options.tiebreakModel === undefined
-        ? DEFAULT_REVIEW_SETTINGS.tiebreakModel
-        : (options.tiebreakModel ?? options.model ?? null),
-      options.tiebreakEffort ?? DEFAULT_REVIEW_SETTINGS.tiebreakEffort,
-    )
+    ])
     const answer = ran.ok ? parseVerdicts(ran.value.text, shown) : null
     const agreed = new Set<string>()
     if (ran.ok) {
