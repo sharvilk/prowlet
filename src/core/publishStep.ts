@@ -1039,9 +1039,13 @@ async function plan(input: DecisionInput): Promise<Plan> {
   /** Whether the same decision with that many asking entries is a request for changes. */
   const wouldRequest = (requesting: number): boolean =>
     decideWithSwitch(
-      { ...policyInput, verdict: { ...verdict.verdict, requesting } },
+      { ...policyInput, verdict: { ...verdict.verdict, requesting, requestable: requesting } },
       codeSwitch(input.approval.switchOverride),
     ).kind === 'request-changes'
+  // a request rests on the entries both checks agreed on; everything else reads the entries that ask on one
+  const requestable = decision.kind === 'request-changes' ? (verdict.requestable ?? []) : null
+  const found =
+    requestable === null ? verdict.findings : { ...verdict.findings, requesting: requestable }
   const matched = scanVerdict(preTrust) === 'matched'
   // the commit stays held when an earlier review of it matched, whatever its text reads now
   const before = matched ? null : (input.earlierScan?.() ?? null)
@@ -1065,10 +1069,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
       settled.notApproved === 'not_reread'
         ? { ...settled, notApproved: 'taken_off' as const }
         : settled,
-    findings:
-      approvalModeOf(input.approval) === 'strict'
-        ? allToFixFirst(verdict.findings)
-        : verdict.findings,
+    findings: approvalModeOf(input.approval) === 'strict' ? allToFixFirst(found) : found,
     lensesRan: verdict.verdict.lensesRan,
     ...(verdict.verdict.unfinishedLists === undefined
       ? {}
@@ -2228,7 +2229,11 @@ async function keptFromAsking(
   live: LivePull,
 ): Promise<boolean> {
   if (p.unasked === undefined || p.scanHold !== undefined) return false
-  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
+  // no second check was asked about a finding the text accepts, so the look is taken as if it had agreed
+  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => ({
+    ...finding,
+    confirmedTwice: true as const,
+  }))
   try {
     const why = await requestLook(
       { ...input, panel: { ...input.panel, blocking } },

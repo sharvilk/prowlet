@@ -21,7 +21,7 @@
 //   otherwise                          keep
 
 import { dismissalReach, fingerprintOf, keyOfKept } from './earlierFindings.js'
-import { canFollow, requests } from './changeRequest.js'
+import { asksForChanges, canFollow } from './changeRequest.js'
 import type { Candidate, RequestLevels } from './changeRequest.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import { liveDismissals } from './findingDismissals.js'
@@ -310,7 +310,7 @@ export function asksInRecord(
   return record.findings.some(
     (finding) =>
       // a sentence that accepts the risk only stops a new request: the finding still keeps one that stands
-      requests({ ...finding, acceptedInText: undefined }, levels) &&
+      asksForChanges({ ...finding, acceptedInText: undefined }, levels) &&
       !setAside(finding, live.get(keyOfKept(finding)), noteIds),
   )
 }

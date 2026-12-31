@@ -23,6 +23,7 @@ const base = (): PolicyInput => ({
     blockingSecurity: 0,
     blockingIntent: 0,
     requesting: 1,
+    requestable: 1,
     dropped: 0,
     refutedTrace: 0,
     questions: 0,

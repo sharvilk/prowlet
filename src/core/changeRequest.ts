@@ -2,10 +2,15 @@
 //
 //   finding ──kindOf──► security | intent | other        (what it is about, in that order)
 //      │
-//      └─ requests(levels) ─► verdict is `confirmed`  AND  the kind's level is not `never`
-//                              AND  severity is at least the level          (a minor or a nit never does)
-//                              AND  the verifier answered "it must be fixed before merging"
-//                              AND  the pull request's own text does not name this risk as accepted
+//      └─ asksForChanges(levels) ─► verdict is `confirmed`  AND  the kind's level is not `never`
+//              │                     AND  severity is at least the level          (a minor or a nit never does)
+//              │                     AND  the verifier answered "it must be fixed before merging"
+//              │                     AND  the pull request's own text does not name this risk as accepted
+//              │
+//              └─ mayBeRequested ─► AND  a second, separate check agreed (`confirmedTwice`)
+//
+// Only MAKING a request needs the second check. Keeping one that stands, taking it back and approval go by
+// `asksForChanges`: one check is enough to hold what is already held.
 //
 // MAKING a request needs that "yes": no answer is no. A request that already stands is judged the other way round
 // (changeRequests.ts): a problem it lists is let go on that ground only by the answer "it can follow" (`canFollow`),
@@ -49,6 +54,8 @@ export type Candidate = {
   mustFix?: { must: boolean } | null | undefined
   /** Present when a sentence of the title or description names this risk as accepted (`text`: the hash of the text that did). */
   acceptedInText?: { text: string } | undefined
+  /** A second, separate check agreed that this finding asks for changes. Absent is no. */
+  confirmedTwice?: true | undefined
 }
 
 /** Whether the verifier answered that this finding can follow after the merge. No answer is not that. */
@@ -89,8 +96,14 @@ export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>):
 const rank = (severity: string): number =>
   SEVERITIES.findIndex((candidate) => candidate === severity)
 
-/** Whether this one finding may ask for changes under these levels. */
-export function requests(finding: Candidate, levels: RequestLevels): boolean {
+/** The second sentences the owner is told when the second check alone kept a request from being made. */
+export const SECOND_CHECK_REFUSED_SENTENCE =
+  'PRowlet did not ask for changes because a second check did not agree, so that is your call.'
+export const SECOND_CHECK_UNFINISHED_SENTENCE =
+  'PRowlet did not ask for changes because a second check did not finish, so that is your call.'
+
+/** Whether this one finding asks for changes under these levels, on one check. */
+export function asksForChanges(finding: Candidate, levels: RequestLevels): boolean {
   if (finding.verdict !== 'confirmed') return false
   if (finding.mustFix?.must !== true) return false
   if (finding.acceptedInText !== undefined) return false
@@ -104,19 +117,29 @@ export function requests(finding: Candidate, levels: RequestLevels): boolean {
   return needed >= 0 && has >= 0 && has >= needed
 }
 
-/**
- * Whether a listed entry may ask for changes: the entry or any finding folded into it does, each by its own kind
- * and level, so a security finding folded into a minor still counts as the security finding it is.
- */
-export function entryRequests(members: readonly Candidate[], levels: RequestLevels): boolean {
-  return members.some((member) => requests(member, levels))
+/** Whether a request may be made for this finding: it asks for changes and a second check agreed. */
+export function mayBeRequested(finding: Candidate, levels: RequestLevels): boolean {
+  return asksForChanges(finding, levels) && finding.confirmedTwice === true
 }
 
 /**
- * The last look before a request is written: whether every entry it was decided on still asks for changes, over what stands now: the levels as the
+ * Whether a listed entry asks for changes: the entry or any finding folded into it does, each by its own kind
+ * and level, so a security finding folded into a minor still counts as the security finding it is.
+ */
+export function entryAsks(members: readonly Candidate[], levels: RequestLevels): boolean {
+  return members.some((member) => asksForChanges(member, levels))
+}
+
+/** Whether a request may be made for a listed entry: one of the findings it stands for carries both checks itself. */
+export function entryMayBeRequested(members: readonly Candidate[], levels: RequestLevels): boolean {
+  return members.some((member) => mayBeRequested(member, levels))
+}
+
+/**
+ * The last look before a request is written: whether a request may still be made for every entry it was decided on, over what stands now: the levels as the
  * repository's entry says them now, and the findings a live dismissal covers left out. `entries` are the ids of the
- * listed entries that asked, `members` the findings folded into each, and `findings` the reviewed findings by id.
- * An entry with nothing left that asks, or an empty list, is no.
+ * listed entries a request rests on, `members` the findings folded into each, and `findings` the reviewed findings by id.
+ * An entry with nothing left that may be requested, or an empty list, is no.
  */
 export function stillRequests(input: {
   entries: readonly string[]
@@ -127,7 +150,7 @@ export function stillRequests(input: {
 }): boolean {
   if (input.entries.length === 0) return false
   return input.entries.every((id) =>
-    entryRequests(
+    entryMayBeRequested(
       [id, ...input.members(id)].flatMap((member) => {
         const finding = input.findings.get(member)
         return finding === undefined || input.covered(finding) ? [] : [finding]

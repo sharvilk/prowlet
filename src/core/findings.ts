@@ -233,6 +233,8 @@ export type Finding = {
    * nothing else reads it. `text` is the hash of the text that held the sentence; the sentence itself is not kept.
    */
   acceptedInText?: { text: string }
+  /** A second, separate check agreed that it asks for changes. Set for this review only; never carried to a later one. */
+  confirmedTwice?: true
   /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the
