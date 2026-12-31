@@ -2469,7 +2469,9 @@ the same decision, with the second check, over the levels as they are now and wi
                           AND  the verifier answered "it must be fixed before merging" (mustFix.must === true)
                           AND  no sentence of the title or description names this risk as accepted (acceptedInText)
                                    │
-                                   ├─► keeping a request, taking it back, approval: this is the whole rule
+                                   ├─► approval: this is the whole rule
+                                   ├─ holdsRequest: also with an accepted risk, but not when a second check refused it
+                                   │      └─► keeping a request that stands, and taking it back
                                    └─ mayBeRequested: AND  confirmedTwice, the second check agreed
                                           └─► making a request: the decision, and the last look
 ```
@@ -8340,8 +8342,8 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │  settled as a nit ─► members become nits, marked lowered (hold an approval only with `lowered_holds_approval = true`)
         │  not settled / the pass failed ─► the unit stays split ─► counted at its higher severity, `severity_split` listed
         ▼
- (after the gate, and the second trace where one ran: the second check, only when the review would ask for changes;
-  see "The second check")
+ (after the gate, and the second trace where one ran: the second check, only when the review would ask for changes, or
+  when one other problem alone keeps a request that stands; see "The second check")
         ▼
  code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
         ▼

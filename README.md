@@ -251,8 +251,8 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
    ▼
  the gate, again ── still approvable ─► approval          otherwise ─► comment or draft
 
- second check      only when the review would request changes: the refuter's question again, in a fresh run, over
-                   the findings the request would rest on
+ second check      only when the review would request changes, or when other problems alone keep a request that
+                   stands: the refuter's question again, in a fresh run, over those findings
 ```
 
 | Pass | Runs | Model | Settings |
@@ -266,7 +266,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
 | refuter | some finding above a nit; once more for answers it gave without opening the file | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
-| second check | only a review that would request changes | as the refuter | `[schedule] review_model`, `[review] effort`; `[timeouts] verify_minutes` |
+| second check | a review that would request changes, or one where other problems alone keep a request that stands | as the refuter | `[schedule] review_model`, `[review] effort`; `[timeouts] verify_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
 A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked
@@ -1179,7 +1179,7 @@ free.
 
 ## What it costs
 
-Each review runs at most 13 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below, and one that would request changes runs one more, the [second check](#requesting-changes)): a trace pass first (on Opus by default; it follows
+Each review runs at most 13 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below, and one that would request changes, or finds only other problems than the ones a standing request rests on, runs one more, the [second check](#requesting-changes)): a trace pass first (on Opus by default; it follows
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
 tries to disprove each finding above a nit with code; an answer that drops or softens a finding counts only when it

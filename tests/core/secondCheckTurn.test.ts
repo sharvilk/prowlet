@@ -6,6 +6,7 @@ import { rmSync } from 'node:fs'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { SECOND_CHECK_REFUSED_SENTENCE } from '../../src/core/changeRequest.js'
+import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import { KEPT_PASSES } from '../../src/core/keptPasses.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
@@ -250,5 +251,65 @@ describe('a whole turn', () => {
       w.reviews.map((one) => one.state),
       ['DISMISSED', 'COMMENTED'],
     )
+  })
+
+  it('taken back once the owner set its own problem aside and a check refused the other, and does not say that it is gone', async () => {
+    const asked: string[][] = []
+    const seed = await boot(w, {})
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    let setAside = false
+    /** A stays in the commit until the end; the owner's word is what ends the request. */
+    const stays: NonNullable<BootOptions['reviewer']> = async ({ wouldRequest: ask }) => {
+      const spec = panelReview({
+        kept: setAside ? [B] : [A, B],
+        ...(setAside ? { dismissed: [{ finding: A, at: w.clock.now() }] } : {}),
+        lenses: ['correctness', 'intent', 'followup' as never],
+      })
+      const run = atHead(w.state.head, spec)
+      assert.ok(run.ok)
+      for (const one of run.panel.blocking) delete one.confirmedTwice
+      const wanted = (await ask?.({ panel: run.panel, diff: run.diff })) ?? []
+      const judged = run.panel.blocking.filter((one) => wanted.some(({ id }) => id === one.id))
+      asked.push(judged.map((one) => one.title))
+      for (const one of judged) {
+        if (one.title === A.title) one.confirmedTwice = true
+        else one.secondAnswer = 'refused'
+      }
+      if (judged.length > 0) run.panel.secondCheck = 'done'
+      return run
+    }
+    const push = async (head: string): Promise<void> => {
+      w.state.head = head.repeat(40)
+      w.clock.set(w.clock.now() + 60 * MIN)
+      const next = await boot(w, { reviewer: stays, advance: () => 6 * MIN })
+      await next.start(REQUESTS, 12)
+    }
+    const first = await boot(w, { reviewer: stays })
+    await first.start(REQUESTS, 2)
+    await push('d')
+    assert.deepEqual(
+      asked,
+      [[A.title, B.title], []],
+      'its own problem is still there: nothing to decide',
+    )
+    first.store.dismissFinding({
+      repo: 'acme/api',
+      number: 1,
+      fingerprint: fingerprintOf(A.path, A.category, A.title),
+      title: A.title,
+      reason: 'fine as it is',
+      severity: 'blocker',
+      security: false,
+      headSha: w.state.head,
+      now: w.clock.now(),
+    })
+    setAside = true
+    await push('e')
+    assert.deepEqual(asked.slice(2), [[B.title]])
+    assert.equal(w.reviews[0]?.state, 'DISMISSED')
+    const last = w.reviews.at(-1)?.body ?? ''
+    assert.match(last, /none of the problems it rested on is a reason to ask for changes now/)
+    assert.doesNotMatch(last, /not in this commit/)
   })
 })

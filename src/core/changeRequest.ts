@@ -93,7 +93,7 @@ export const ACCEPTED_RISK_SENTENCE =
 export const SECOND_CHECK_REFUSED_SENTENCE =
   'PRowlet did not ask for changes because a second check did not agree, so that is your call.'
 export const SECOND_CHECK_UNFINISHED_SENTENCE =
-  'PRowlet did not ask for changes because a second check did not finish, so that is your call.'
+  'PRowlet did not ask for changes because no second check finished, so that is your call.'
 
 /** Every sentence that says why one thing alone kept a request from being made. */
 export const NOT_ASKED_SENTENCES: readonly string[] = [

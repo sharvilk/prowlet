@@ -1,5 +1,5 @@
-// A request for changes needs two separate checks to agree. That makes a new request harder to make and nothing else:
-// a standing one is kept and taken back on one check, and approval never reads the second.
+// A request for changes needs two separate checks to agree. One is made only for what both confirm, and one that stands
+// does not go on for what the second refused; a check that did not finish lets nothing go. Approval never reads the second.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -261,9 +261,10 @@ describe('the owner is told when the second check is the only reason there is no
     assert.ok(one.includes(SECOND_CHECK_REFUSED_SENTENCE), one)
   })
 
-  it('says nothing where no check ran, or where something else stops the request too', async () => {
+  it('says nothing of it where something else stops the request too, a check or none', async () => {
     for (const given of [
-      await run(undefined),
+      await run(undefined, { requestSwitchLater: false }),
+      await run(undefined, { ownerDismissed: true }),
       await run('done', { requestSwitchLater: false }),
       await run('done', { ownerDismissed: true }),
     ]) {
@@ -410,6 +411,58 @@ describe('a request never goes on for a problem only one check confirmed', () =>
     }
   })
 
+  describe('a problem the owner set aside is not said to be gone from the commit', () => {
+    const aside = [{ finding: A, at: NOW }] as unknown as PanelRun['panel']['dismissed']
+    const withAside = (run: PanelRun): PanelRun => ({
+      ...run,
+      panel: { ...run.panel, dismissed: aside ?? [] },
+    })
+    const two: StoredChangeRequest = { ...row, findingKeys: [keyOf(A), keyOf(C)] }
+    const fixedC = (): PanelRun => {
+      const run = later('fixed', [[B, 'refused']])
+      const [entry] = run.panel.earlier?.entries ?? []
+      assert.ok(entry !== undefined && run.panel.earlier !== undefined)
+      const entries = [{ ...entry, key: keyOf(C), title: C.title, path: C.path }]
+      return withAside({
+        ...run,
+        panel: { ...run.panel, earlier: { ...run.panel.earlier, entries } },
+      })
+    }
+    const onlyAside = (): PanelRun => {
+      const run = withAside(later('fixed', [[B, 'refused']]))
+      const panel = { ...run.panel }
+      delete panel.earlier
+      return { ...run, panel }
+    }
+    const CASES: [string, StoredChangeRequest, PanelRun, string][] = [
+      ['set aside', row, onlyAside(), 'owner_dismissed'],
+      ['one set aside and one fixed', two, fixedC(), 'can_follow'],
+    ]
+    for (const [name, requestRow, outcome, why] of CASES) {
+      it(name, async () => {
+        const t = build({ ...ASKING, requestRow, outcome, dismissalsStand: true })
+        await t.step()
+        assert.deepEqual(
+          t.cleared.map((one) => one.why),
+          [why],
+        )
+        const said = [...t.w.commented().map((one) => one.body), ...t.tookBackLines].join('\n')
+        assert.match(said, /none of the problems it rested on is a reason to ask for changes now/)
+        assert.doesNotMatch(said, /not in this commit|no longer has the problems/)
+      })
+    }
+
+    it('and one that is fixed still is', async () => {
+      const t = build({ ...ASKING, requestRow: row, outcome: later('fixed', [[B, 'refused']]) })
+      await t.step()
+      assert.deepEqual(
+        t.cleared.map((one) => one.why),
+        ['fixed'],
+      )
+      assert.match(t.tookBackLines.join(), /no longer has the problems it rested on/)
+    })
+  })
+
   it('says on GitHub what every row of the table does', async () => {
     const t = build({ ...ASKING, outcome: later('still', [[B, 'refused']]) })
     const run = t.input.panel.blocking.map((finding) =>
@@ -444,31 +497,25 @@ describe('a request never goes on for a problem only one check confirmed', () =>
       assert.deepEqual(await ask(open, { requestSwitch: false }), ['b'])
     })
 
+    it('also about a problem whose risk the text accepts, which holds the request all the same', async () => {
+      const run = later('fixed', [
+        [B, 'unchecked'],
+        [C, 'unchecked'],
+      ])
+      const blocking = run.panel.blocking.map((finding) =>
+        finding.title === C.title ? { ...finding, acceptedInText: { text: 'h' } } : finding,
+      )
+      assert.deepEqual(await ask({ ...run, panel: { ...run.panel, blocking } }), ['b', 'c'])
+      const alone = blocking.filter((finding) => finding.title === C.title)
+      assert.deepEqual(await ask({ ...run, panel: { ...run.panel, blocking: alone } }), ['c'])
+    })
+
     const NEVER: [string, PanelRun, Setup][] = [
       ['one of its own is still there', later('still', [[B, 'unchecked']]), {}],
       ['nothing else asks', later('fixed', []), {}],
       ['PRowlet is paused', open, { pausedLater: true }],
       ['the repository stopped asking', open, { requestChanges: false, requestsEnabled: true }],
       ['the pull request moved on', open, { pull: { head: sha(0xd4) } }],
-      [
-        'another finding holds whatever a check says',
-        (() => {
-          const run = later('fixed', [
-            [B, 'unchecked'],
-            [C, 'unchecked'],
-          ])
-          return {
-            ...run,
-            panel: {
-              ...run.panel,
-              blocking: run.panel.blocking.map((finding) =>
-                finding.title === C.title ? { ...finding, acceptedInText: { text: 'h' } } : finding,
-              ),
-            },
-          }
-        })(),
-        {},
-      ],
     ]
     for (const [name, outcome, over] of NEVER) {
       it(`not where ${name}`, async () => {
@@ -499,6 +546,11 @@ describe('the owner is told what bars a request, without a second check', () => 
       `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES.owner_switch_off}.`,
     ],
   ]
+  it('says that no second check finished where what barred the request is gone since', async () => {
+    const summary = await run({})
+    assert.ok(summary.includes(SECOND_CHECK_UNFINISHED_SENTENCE), summary)
+  })
+
   for (const [name, over, sentence] of BARS) {
     it(`says it where ${name}`, async () => {
       const summary = await run(over)
@@ -540,7 +592,7 @@ describe('what is said of the pass', () => {
       ...ASKING,
       outcome: { ...run, panel: { ...run.panel, secondCheck: 'failed' } },
     })
-    assert.match((await t.step()).note, /second check did not finish/)
+    assert.match((await t.step()).note, /no second check finished/)
   })
 
   it('says on the page how many findings it agreed on', () => {

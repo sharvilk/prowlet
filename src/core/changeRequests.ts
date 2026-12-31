@@ -226,9 +226,10 @@ export function findOrphanRequest(
 
 /**
  * How the findings a request rests on stand: how many are still open, how many were settled by a cited fix, and, when
- * there are any, how many are still there but were answered "it can follow after the merge".
+ * there are any, how many are still there but were answered "it can follow after the merge" (`later`) and how many the
+ * owner's dismissal or a note set aside (`aside`), which says nothing about the commit.
  */
-export type RequestStanding = { open: number; fixed: number; later?: number }
+export type RequestStanding = { open: number; fixed: number; later?: number; aside?: number }
 
 /** One finding key's state: answered fixed with a founded citation, set aside (dismissed by the owner or by a note), answered "it can follow", or still in force. */
 type KeyState = 'fixed' | 'aside' | 'later' | 'open'
@@ -321,13 +322,19 @@ export function deepReadFailed(record: Partial<Pick<StoredReviewRecord, 'lenses'
 function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState): RequestStanding {
   const standing = { open: 0, fixed: 0 }
   let later = 0
+  let aside = 0
   for (const key of keys) {
     const state = stateOf(key)
     if (state === 'open') standing.open++
     else if (state === 'fixed') standing.fixed++
     else if (state === 'later') later++
+    else aside++
   }
-  return later === 0 ? standing : { ...standing, later }
+  return {
+    ...standing,
+    ...(later === 0 ? {} : { later }),
+    ...(aside === 0 ? {} : { aside }),
+  }
 }
 
 /**
@@ -452,9 +459,15 @@ export function fixedKeysAfter(
 /** Why PRowlet takes a request back. */
 export type ClearWhy = 'fixed' | 'owner_dismissed' | 'can_follow' | 'stopped'
 
-/** Why a review takes the request back, from how its findings stand once nothing holds it. */
-export const takeBackWhy = (standing: RequestStanding): Exclude<ClearWhy, 'stopped'> =>
-  standing.later !== undefined ? 'can_follow' : standing.fixed > 0 ? 'fixed' : 'owner_dismissed'
+/**
+ * Why a review takes the request back, from how its findings stand once nothing holds it. `fixed` says that the commit
+ * no longer has the problems, so it takes every one of them being fixed; `can_follow` is true of any mix.
+ */
+export function takeBackWhy(standing: RequestStanding): Exclude<ClearWhy, 'stopped'> {
+  if (standing.later !== undefined) return 'can_follow'
+  if (standing.aside === undefined) return 'fixed'
+  return standing.fixed > 0 ? 'can_follow' : 'owner_dismissed'
+}
 
 const REASON_OF: Readonly<Record<ClearWhy, RequestWithdrawReason>> = {
   fixed: 'request_fixed',
@@ -489,7 +502,8 @@ export type RequestStepFacts = {
   settings: 'unreadable' | { stop: boolean }
   /**
    * What the newest review record of the pull request shows, or `none` when it shows nothing that can be relied on (no
-   * record, an unreadable one, a record of another commit). `own` is the record of the request's own review.
+   * record, an unreadable one, a record of another commit). `own`: the owner set every problem of the request aside;
+   * `later`: its problems are settled, but not each of them by a fix (`takeBackWhy`).
    */
   evidence: 'none' | { requesting: boolean; own: boolean; later?: true }
   /** The pull request's head has been its head for the quiet wait. */

@@ -790,7 +790,12 @@ async function holdingAlone(
   row: StoredChangeRequest,
 ): Promise<readonly AskingFinding[]> {
   if (input.requests === undefined) return []
-  const asking = askingFindings(input, input.requests.levels)
+  // a sentence that accepts the risk stops a new request only: such a finding holds a standing one (`holdsRequest`)
+  const holding = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
+  const asking = askingFindings(
+    { ...input, panel: { ...input.panel, blocking: holding } },
+    input.requests.levels,
+  )
   if (asking.length === 0) return []
   const ids = new Set(asking.map((one) => one.id))
   const panel = {
@@ -1892,8 +1897,10 @@ async function takeBackRequest(
       fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
     })
     if (standing === null) return false
-    const done = (await requests.clear(row, takeBackWhy(standing))).kind === 'cleared'
-    const later = standing.later !== undefined
+    const why = takeBackWhy(standing)
+    const done = (await requests.clear(row, why)).kind === 'cleared'
+    // a problem the owner set aside may still be in the commit, so only fixed ones are said to be gone from it
+    const later = why !== 'fixed'
     if (done) {
       try {
         requests.tookBack(later ? TOOK_BACK_LATER_EVENT : TOOK_BACK_EVENT)
@@ -2421,8 +2428,10 @@ async function onlyReasonNotAsked(
   look: Look,
   live: LivePull,
 ): Promise<string | null> {
-  const sentence = p.unasked === undefined ? p.unagreed : ACCEPTED_RISK_SENTENCE
-  if ((sentence === undefined && p.unchecked !== true) || p.scanHold !== undefined) return null
+  // asked for nothing and nothing bars it now: what barred it when the second check was decided on is gone since
+  const unchecked = p.unchecked === true ? SECOND_CHECK_UNFINISHED_SENTENCE : undefined
+  const sentence = p.unasked === undefined ? (p.unagreed ?? unchecked) : ACCEPTED_RISK_SENTENCE
+  if (sentence === undefined || p.scanHold !== undefined) return null
   // the look is taken as if the text accepted nothing and the second check had agreed
   const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => ({
     ...finding,
@@ -2437,7 +2446,7 @@ async function onlyReasonNotAsked(
     )
     if (why !== null && p.unchecked === true && isBar(why)) p.barred = why
     const { requests, state } = input
-    if (sentence === undefined || why !== null) return null
+    if (why !== null) return null
     if (requests === undefined || state.login === null) return null
     if (requests.rowForHead()) return null
     const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
