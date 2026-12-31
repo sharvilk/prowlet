@@ -513,7 +513,7 @@ const goingOn = (job, field, read) =>
   Number.isFinite(job[field]) ? { ...job, [field]: job[field] + read } : job
 
 /** A job being reviewed; a stopped or lost service's job is neither timed nor said to be under way. */
-function reviewingView(job, index, now, state) {
+function reviewingView(job, now, state) {
   const since = `since ${clockTime(Date.parse(job.at))}`
   const timed = !state.cut && !state.lost
   const figures = figuresOf(goingOn(job, 'tookMs', state.read))
@@ -525,7 +525,7 @@ function reviewingView(job, index, now, state) {
       state.cut || state.lost ? 'queued' : 'reviewing',
       state.cut ? 'Interrupted' : state.lost ? 'When last read' : 'Reviewing',
     ),
-    name: titleCell(job, `run-${index}`, null),
+    name: titleCell(job, `run-${job.repo}#${job.number}`, null),
     why: reason(state.cut || state.lost ? null : since),
     figures,
     age: state.cut || state.lost ? null : 'now',
@@ -543,7 +543,7 @@ function lineView(job, index, now, state) {
   const words = jobWords(job)
   return {
     label: chip('queued', `In line, ${index + 1}`),
-    name: titleCell(job, `line-${index}`, null),
+    name: titleCell(job, `line-${job.repo}#${job.number}`, null),
     why: reason(words.length > 0 ? words.join(', ') : 'not started'),
     figures,
     age: null,
@@ -759,7 +759,7 @@ function todayBodies(inbox, now, ui) {
         folded
           ? sectionRow(runningWords('Under review', !state.cut), placesTaken(inbox, state))
           : null,
-        state.jobs.map((j, i) => tableRow(reviewingView(j, i, now, state))),
+        state.jobs.map((j) => tableRow(reviewingView(j, now, state))),
       ]),
     )
   if (lineRows.length > 0)
@@ -939,7 +939,7 @@ function tableCard(inbox, now, ui) {
     ),
     h(
       'div',
-      { class: 'hm-scroll', 'data-scroll': `home-${list}` },
+      { class: 'hm-scroll' },
       rows ? tableOf(list, bodies) : emptyList(empty ?? 'Nothing needs you right now.'),
       compact(notes),
     ),
@@ -962,7 +962,7 @@ function nextInLine(inbox, now, state) {
     h(
       'ul',
       { 'aria-label': 'Next in line' },
-      home.next.map((j, i) =>
+      home.next.map((j) =>
         h(
           'li',
           {},
@@ -972,7 +972,7 @@ function nextInLine(inbox, now, state) {
             {
               class: 'cut',
               href: pullHref(j.repo, j.number),
-              'data-key': `next-${i}`,
+              'data-key': `next-${j.repo}#${j.number}`,
               title: `${pullLabel(j.repo, j.number)} ${j.title}`,
             },
             j.title === '' ? pullLabel(j.repo, j.number) : j.title,
@@ -1069,7 +1069,7 @@ function oneReview(inbox, now, state, owlIs) {
             {
               class: 'hm-job-t cut',
               href: pullHref(job.repo, job.number),
-              'data-key': 'now-0',
+              'data-key': `now-${job.repo}#${job.number}`,
               title: job.title,
             },
             job.title || pullLabel(job.repo, job.number),
@@ -1098,7 +1098,7 @@ function severalReviews(inbox, now, state, owlIs) {
     h(
       'ul',
       { class: 'hm-several' },
-      state.jobs.map((j, i) =>
+      state.jobs.map((j) =>
         h(
           'li',
           {},
@@ -1114,7 +1114,7 @@ function severalReviews(inbox, now, state, owlIs) {
               {
                 class: 'hm-job-t cut',
                 href: pullHref(j.repo, j.number),
-                'data-key': `now-${i}`,
+                'data-key': `now-${j.repo}#${j.number}`,
                 title: j.title,
               },
               j.title || pullLabel(j.repo, j.number),

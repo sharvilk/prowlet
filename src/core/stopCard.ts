@@ -259,15 +259,47 @@ export function authorSentence(
   return earlier === null ? first : `${first} ${earlierSentence(earlier)}`
 }
 
-/** "The 1 major would have stopped an approval too.": only the findings that stop an approval in every mode; null when none stands. */
-export function approvalSentence(blocking: { blocker: number; major: number }): string | null {
-  const parts = [
-    blocking.blocker > 0
-      ? `${blocking.blocker} ${blocking.blocker === 1 ? 'blocker' : 'blockers'}`
-      : null,
-    blocking.major > 0 ? `${blocking.major} ${blocking.major === 1 ? 'major' : 'majors'}` : null,
-  ].filter((x) => x !== null)
-  return parts.length === 0
-    ? null
-    : `The ${parts.join(' and ')} would have stopped an approval too.`
+type Stopping = { blocker: number; major: number }
+
+/** "1 blocker and 2 majors"; "" for none. */
+const namedStops = ({ blocker, major }: Stopping): string =>
+  [
+    blocker > 0 ? `${blocker} ${blocker === 1 ? 'blocker' : 'blockers'}` : null,
+    major > 0 ? `${major} ${major === 1 ? 'major' : 'majors'}` : null,
+  ]
+    .filter((x) => x !== null)
+    .join(' and ')
+
+/** The serious questions among all the questions: who they are, and "is" or "are" for them. */
+function seriousAmong(serious: number, questions: number): { who: string; are: string } {
+  const are = serious === 1 ? 'is' : 'are'
+  if (serious < questions) return { who: `${serious} of the ${questions} questions`, are }
+  if (serious === 1) return { who: 'the 1 question', are }
+  return { who: serious === 2 ? 'both questions' : `all ${serious} questions`, are }
+}
+
+const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1)
+
+/**
+ * "The 1 major would have stopped an approval too.": only what stops an approval in every mode; null when nothing does.
+ * `blocking` counts findings and questions rated blocker or major together and `asked` the questions among them, which
+ * are said as questions, out of `questions`, the count the page's header shows.
+ */
+export function approvalSentence(
+  blocking: Stopping,
+  asked: Stopping = { blocker: 0, major: 0 },
+  questions = 0,
+): string | null {
+  const found = namedStops({
+    blocker: blocking.blocker - asked.blocker,
+    major: blocking.major - asked.major,
+  })
+  const serious = asked.blocker + asked.major
+  if (serious === 0) {
+    return found === '' ? null : `The ${found} would have stopped an approval too.`
+  }
+  const { who, are } = seriousAmong(serious, Math.max(questions, serious))
+  return found === ''
+    ? `${capital(who)} ${are} serious and would have stopped an approval too.`
+    : `The ${found} would have stopped an approval too, and so would ${who}, which ${are} serious.`
 }

@@ -1077,11 +1077,32 @@ describe('the card of a review that left the pull request to its owner', () => {
     const stop = cardOf(needsYou(), {
       findings: [unsure, refuted, finding('b', 'blocker', 'a.ts', 3)],
     })
-    assert.equal(stop?.approval, 'The 1 blocker and 1 major would have stopped an approval too.')
+    assert.equal(
+      stop?.approval,
+      'The 1 blocker would have stopped an approval too, and so would the 1 question, which is serious.',
+    )
     assert.match(stop?.author ?? '', /It found 1 blocker, 1 question\.$/)
     const onlyRefuted = cardOf(needsYou(), { findings: [refuted] })
     assert.equal(onlyRefuted?.approval, null)
     assert.match(onlyRefuted?.author ?? '', /found nothing to flag/)
+  })
+
+  it('never calls a question a major or a blocker, in the card or in the outcome line', () => {
+    const asked = (id: string, severity: 'blocker' | 'major' | 'minor', line: number) => ({
+      ...finding(id, severity, 'a.ts', line, false),
+      verdict: 'unsure',
+    })
+    const findings = [asked('a', 'blocker', 1), asked('b', 'major', 2), asked('c', 'minor', 3)]
+    const stop = cardOf(needsYou(), { findings })
+    assert.equal(
+      stop?.approval,
+      '2 of the 3 questions are serious and would have stopped an approval too.',
+    )
+    const detail = pullDetail({ record: record({ findings, postedKind: 'draft' }), usage: [] })
+    assert.equal(
+      pullStory(needsYou(), detail).review?.line,
+      'Not approved: 1 serious question. Kept as a private draft with 3 findings',
+    )
   })
 
   it('reads the same counts as the outcome line, so the two cannot disagree', () => {

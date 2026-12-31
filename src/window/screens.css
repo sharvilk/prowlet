@@ -53,19 +53,15 @@ dialog#confirm .dialog-error {
   opacity: 0.45;
 }
 
-/* A screen's table: it scrolls inside its card, and its header row stays in sight. */
+/* A screen's table: its card grows with its rows, and its header row sticks to the top of the page. */
 .table-card {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
 }
 .table-scroll {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
+  flex: 1 0 auto;
 }
 .grid th,
 .grid td {
@@ -545,7 +541,8 @@ dialog.palette {
   font: 11px var(--font-mono);
 }
 .palette-list {
-  max-height: min(60vh, 520px);
+  /* the second is what is left of a very low window under the field and over the keys */
+  max-height: min(60vh, 520px, 90vh - 110px);
   overflow-y: auto;
   padding: var(--space-8);
 }
@@ -766,21 +763,28 @@ section[aria-label='History'] {
     padding-left: 5px;
     padding-right: 5px;
   }
+  /* the figures and the button keep a set width, and the name gives way: the table never runs off the page */
+  .grid.mem-repos {
+    width: 100%;
+    table-layout: fixed;
+  }
+  .grid.mem-repos td.num {
+    white-space: normal;
+  }
+  .grid.mem-repos th:nth-child(n + 2) {
+    width: 56px;
+  }
+  .grid.mem-repos th:last-child {
+    width: 138px;
+  }
 }
 @media (max-width: 1099px) {
   .set-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.column-side:has(.sharebars),
-.column-side:has(.own-files),
-.column-side:has(.limits) {
-  overflow-y: auto;
-}
 .column-side > .card {
   flex: none;
-}
-@media (max-width: 560px) {
 }
 
 /* Home's chart is shorter so its right rail fits a 900 px window. */

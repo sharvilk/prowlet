@@ -215,6 +215,44 @@ describe('the approval row', () => {
     )
   })
 
+  it('says questions as questions, out of all the questions', () => {
+    const none = { blocker: 0, major: 0 }
+    const majors = (n: number) => ({ blocker: 0, major: n })
+    const cases: [Parameters<typeof approvalSentence>, string | null][] = [
+      [
+        [majors(8), majors(8), 51],
+        '8 of the 51 questions are serious and would have stopped an approval too.',
+      ],
+      [
+        [majors(1), majors(1), 5],
+        '1 of the 5 questions is serious and would have stopped an approval too.',
+      ],
+      [
+        [majors(1), majors(1), 1],
+        'The 1 question is serious and would have stopped an approval too.',
+      ],
+      [
+        [majors(2), majors(2), 2],
+        'Both questions are serious and would have stopped an approval too.',
+      ],
+      [
+        [{ blocker: 1, major: 2 }, { blocker: 1, major: 2 }, 3],
+        'All 3 questions are serious and would have stopped an approval too.',
+      ],
+      [
+        [{ blocker: 1, major: 3 }, majors(1), 4],
+        'The 1 blocker and 2 majors would have stopped an approval too, and so would 1 of the 4 questions, which is serious.',
+      ],
+      [
+        [majors(4), majors(2), 2],
+        'The 2 majors would have stopped an approval too, and so would both questions, which are serious.',
+      ],
+      [[majors(1), none, 7], 'The 1 major would have stopped an approval too.'],
+      [[none, none, 7], null],
+    ]
+    for (const [args, want] of cases) assert.equal(approvalSentence(...args), want)
+  })
+
   it('has no row when none stands, so minors alone say nothing about an approval', () => {
     assert.equal(approvalSentence({ blocker: 0, major: 0 }), null)
   })

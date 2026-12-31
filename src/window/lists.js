@@ -31,6 +31,7 @@ import {
   shortFigure,
   shortWhy,
   ownerless,
+  outsideSentence,
 } from './render.js'
 import { icon } from './icons.js'
 import { banner, columns, findingsMark, pageHead, strip, valueBar, emptyList } from './parts.js'
@@ -253,13 +254,12 @@ function repoChips(doc, ui) {
 const OUTSIDE_CLEARS =
   'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
 
+/** "file:line" of a finding, or its file; a sentence for a file the review's diff did not change. A row has one line. */
 const where = (finding) => {
   if (finding.line !== null) return `${finding.file}:${finding.line}`
-  if (finding.outside === undefined) return finding.file
-  if (finding.outside.exists) return `Not in the changed files: ${finding.file}`
-  return finding.outside.folder
-    ? `A folder, not a file: ${finding.file}`
-    : `No such file at this commit: ${finding.file}`
+  return finding.outside === undefined
+    ? finding.file
+    : outsideSentence(finding.outside, finding.file)
 }
 
 /** What a draft's worst finding is (severity, title and where), or the reason the item needs you. */
@@ -358,17 +358,13 @@ function listTable(label, columns, bodies, { rowClass = '', rowAttrs = () => ({}
   )
 }
 
-/**
- * The card a list stands in: its tools, the rows (which scroll under their column headings) and the notes under them.
- * `scroll` names the rows' scroller with what it is filtered by: a redraw keeps its place, another filter starts at the
- * top.
- */
-const listCard = (label, scroll, tools, body, notes = []) =>
+/** The card a list stands in: its tools, the rows under their column headings and the notes under them. */
+const listCard = (label, tools, body, notes = []) =>
   h(
     'section',
     { class: 'card lcard', 'aria-label': label },
     tools,
-    h('div', { class: 'lscroll', 'data-scroll': scroll }, body),
+    h('div', { class: 'lscroll' }, body),
     notes,
   )
 
@@ -690,7 +686,6 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       columns(
         listCard(
           'Waiting on you',
-          'needs-empty',
           showingLine(ui),
           emptyList(
             ui.repo === null
@@ -737,7 +732,6 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     columns(
       listCard(
         'Waiting on you',
-        `needs-${ui.group}-${ui.repo ?? 'all'}`,
         tools,
         body,
         compact([cutLine(doc.rows.length, doc.total), doc.truncated ? note(OLDEST_LOOKED) : null]),
@@ -766,9 +760,14 @@ function findingBlock(finding) {
       { class: 'pf-h' },
       marker(severityMarker(finding.severity)),
       h('span', { class: 'pf-sev' }, severityWord(finding.severity)),
-      h('span', { class: 'mono pf-where' }, where(finding)),
+      finding.outside !== undefined && finding.line === null
+        ? null
+        : h('span', { class: 'mono pf-where' }, where(finding)),
     ),
     h('p', { class: 'pf-title' }, finding.title),
+    finding.outside === undefined || finding.line !== null
+      ? null
+      : h('p', { class: 'pf-by' }, where(finding)),
     finding.lens === '' ? null : h('p', { class: 'pf-by' }, `Found by ${finding.lens}`),
     finding.outside === undefined ? null : h('p', { class: 'pf-by' }, OUTSIDE_CLEARS),
   )
@@ -789,7 +788,7 @@ function previewPanel(row, now) {
     { class: 'card preview', 'aria-labelledby': 'pv-h' },
     h(
       'div',
-      { class: 'pv-body', 'data-scroll': `preview-${name}` },
+      { class: 'pv-body' },
       h(
         'div',
         { class: 'pv-top' },
@@ -825,6 +824,7 @@ function previewPanel(row, now) {
         ? h('p', { class: 'quiet' }, `${plural(p.more, 'more finding', 'more findings')} not shown`)
         : null,
     ),
+    h('p', { class: 'pv-rest' }, 'The rest is on the pull request page.'),
     h(
       'div',
       { class: 'pv-links' },
@@ -911,10 +911,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
     return [
       title,
       figures,
-      columns(
-        listCard(name, 'group-empty', null, emptyList('Nothing in this group right now.')),
-        twoKinds(),
-      ),
+      columns(listCard(name, null, emptyList('Nothing in this group right now.')), twoKinds()),
     ]
   const list = h(
     'section',
@@ -926,7 +923,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
     ),
     h(
       'div',
-      { class: 'lscroll', 'data-scroll': 'group' },
+      { class: 'lscroll' },
       rows.length === 0
         ? note('Nothing matches this filter.')
         : h(
@@ -955,7 +952,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
             repoChips(doc, ui),
           ),
         ),
-        h('div', { class: 'split', 'data-scroll': 'split' }, list, previewPanel(on, now)),
+        h('div', { class: 'split' }, list, previewPanel(on, now)),
       ),
       twoKinds(),
     ),
@@ -1433,7 +1430,6 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
     columns(
       listCard(
         title,
-        `finished-${route.list}-${ui.repo ?? 'all'}`,
         h('div', { class: 'ltools' }, finishedTabs(route.list, doc.outcomes)),
         rows.length === 0
           ? emptyList(words.empty)
@@ -1542,7 +1538,6 @@ export function backlogView(doc, now, ui = newListsUi(null), health = null) {
     columns(
       listCard(
         'Backlog',
-        `backlog-${ui.repo ?? 'all'}`,
         repos.length === 0
           ? null
           : h(

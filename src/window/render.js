@@ -17,7 +17,6 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
-  'data-scroll',
   'data-section',
   'colspan',
   'data-action',
@@ -2230,6 +2229,51 @@ export function newScrollMemory() {
     // an entry of the history the page has been on before is reached by Back or Forward; a click makes a new one
     arrive: (hash, state) => (state?.seen === true ? (kept.get(hash) ?? 0) : 0),
   }
+}
+
+/**
+ * How far to scroll after a redraw so that what was read stays where it stood: `moves` is how far each row or card that
+ * was in view and is still there has moved, the topmost first. The topmost decides. Only when it moved and no other
+ * moved with it did it go to another place in its list: then the page stays with the others. When rows change above it
+ * and right below it in one redraw the two cannot be told apart, and it is the topmost alone that moves.
+ */
+export function heldMove(moves) {
+  const [first = 0] = moves
+  const alike = (one, other) => Math.abs(one - other) < 1
+  if (alike(first, 0)) return first
+  const shared = moves.find((move, i) => moves.some((other, at) => at !== i && alike(other, move)))
+  return shared ?? first
+}
+
+/**
+ * How far a key moves the page, as a browser would move a scroller it has focus in: pixels, negative upwards, very far
+ * for Home and End; null for any other key.
+ */
+export function scrollKey(key, shift, height) {
+  const page = Math.round(height * 0.875)
+  const far = 10_000_000
+  const by = {
+    ArrowDown: 40,
+    ArrowUp: -40,
+    PageDown: page,
+    PageUp: -page,
+    ' ': shift ? -page : page,
+    Home: -far,
+    End: far,
+  }
+  return by[key] ?? null
+}
+
+/** What the reviewed commit has at a place the review's diff did not change. */
+export const outsideWords = (outside) => {
+  if (outside.exists) return 'not among the changed files'
+  return outside.folder ? 'a folder, not a file' : 'not in this commit'
+}
+
+/** The sentence under a finding whose file the review's diff did not change. */
+export const outsideSentence = (outside, file) => {
+  if (outside.folder && !outside.exists) return `It names a folder, not a file: ${file}`
+  return `The file it names is ${outsideWords(outside)}: ${file}`
 }
 
 /** What the page writes on a history entry it has shown. */

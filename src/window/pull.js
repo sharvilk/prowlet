@@ -41,6 +41,8 @@ import {
   runningWords,
   shownKind,
   timeNode,
+  outsideSentence,
+  outsideWords,
 } from './render.js'
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '')
@@ -126,15 +128,6 @@ const isDismissed = (finding) => finding.posted === 'dismissed'
 /** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
 const isSetAside = (finding) => finding.posted === 'set-aside'
 
-/** A finding's file, saying what the reviewed commit has there when the review's diff did not change it. */
-const pathWords = (place) => {
-  if (place.outside === undefined) return place.file
-  if (place.outside.exists) return `Not in the changed files: ${place.file}`
-  return place.outside.folder
-    ? `A folder, not a file: ${place.file}`
-    : `No such file at this commit: ${place.file}`
-}
-
 const OUTSIDE_CLEARS =
   'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
 
@@ -142,7 +135,10 @@ const OUTSIDE_CLEARS =
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
   if (places.length === 0) return null
-  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : pathWords(p)))
+  const where = places.map((p) => {
+    if (Number.isInteger(p.line)) return `${p.file}:${p.line}`
+    return p.outside === undefined ? p.file : `${p.file} (${outsideWords(p.outside)})`
+  })
   const last = where.length > 1 ? where.pop() : null
   return `Also found at ${last === null ? where[0] : `${where.join(', ')} and ${last}`}`
 }
@@ -156,8 +152,9 @@ export function verdictWords(finding) {
   return 'not double-checked'
 }
 
+/** "file:line"; null for a finding about a file the diff does not change, which has a sentence of its own. */
 const lineText = (finding) => {
-  if (!Number.isInteger(finding.line)) return pathWords(finding)
+  if (!Number.isInteger(finding.line)) return finding.outside === undefined ? finding.file : null
   return Number.isInteger(finding.endLine) && finding.endLine > finding.line
     ? `${finding.file}:${finding.line}-${finding.endLine}`
     : `${finding.file}:${finding.line}`
@@ -227,6 +224,9 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           'Show explanation',
           h('p', { class: 'finding-body full' }, finding.body),
         ),
+    finding.outside === undefined || Number.isInteger(finding.line)
+      ? null
+      : h('p', { class: 'finding-note' }, outsideSentence(finding.outside, finding.file)),
     fixNote(finding),
     h(
       'div',
@@ -294,7 +294,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   return [
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
-    fixFirstNote(f.fixFirst),
+    fixFirstNote(f.fixFirst, f.kind === 'question'),
     f.canFollow === true
       ? h(
           'p',
@@ -338,16 +338,16 @@ const HOLDS_NOTHING_WORDS =
 const COUNTS_WORDS =
   'A question rated minor: it holds the approval only when it must be fixed before merging, and under strict any minor holds it.'
 
-/** "Fix before merging", with its sentence when there is one. */
-const fixFirstNote = (fixFirst) =>
+/** "Fix before merging", or "Answer before merging" for a question, with its sentence when there is one. */
+const fixFirstNote = (fixFirst, question) =>
   fixFirst === null || typeof fixFirst !== 'object'
     ? null
     : h(
         'p',
         { class: 'finding-note' },
         typeof fixFirst.why === 'string' && fixFirst.why !== ''
-          ? `Fix before merging: ${fixFirst.why}`
-          : 'Fix before merging.',
+          ? `${question ? 'Answer' : 'Fix'} before merging: ${fixFirst.why}`
+          : `${question ? 'Answer' : 'Fix'} before merging.`,
       )
 
 const RAISED_WORDS = {
@@ -372,11 +372,19 @@ function holdingCard(f, doc, head, now) {
       'data-dismissed': dismissed ? 'yes' : 'no',
     },
     h('h3', { class: 'finding-title' }, f.title),
+    f.outside === undefined
+      ? null
+      : h('p', { class: 'finding-note' }, outsideSentence(f.outside, f.path)),
     h(
       'div',
       { class: 'finding-head' },
-      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
-      h('code', { class: 'where' }, f.path),
+      h(
+        'b',
+        { class: 'sev' },
+        // a question holds the approval as one: it is no finding of that severity
+        f.kind === 'question' ? `${SEVERITY_WORDS[severity]} question` : SEVERITY_WORDS[severity],
+      ),
+      f.outside === undefined ? h('code', { class: 'where' }, f.path) : null,
       h('span', { class: 'found-by' }, f.security ? `${f.id} · security` : f.id),
     ),
     holdNotes({ f, doc, head, now }, dismissed),
@@ -767,7 +775,7 @@ function fileGroups(findings, card) {
   for (const f of findings) {
     if (many && f.file !== file) {
       file = f.file
-      out.push(h('p', { class: 'file-head' }, h('code', {}, pathWords(f))))
+      out.push(h('p', { class: 'file-head' }, h('code', {}, f.file)))
     }
     out.push(card(f, many))
   }
@@ -1330,8 +1338,8 @@ function draftWords(doc) {
 const askingItems = (waiting) => waiting.filter((n) => n.kind !== 'failed')
 
 /**
- * The Review tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
- * how it was read and the files beside it.
+ * The Review tab: why it needs you, the review and the timeline in the main card; the review's figures, how it was read
+ * and the files beside it.
  */
 function detailPanels(doc, now, empty, waiting, inbox) {
   const detail = doc.detail ?? null
@@ -1368,7 +1376,7 @@ function detailPanels(doc, now, empty, waiting, inbox) {
           )
   const main = h(
     'div',
-    { class: 'card pr-main', 'data-scroll': 'main', tabindex: '0', 'data-key': 'pr-main' },
+    { class: 'card pr-main' },
     top,
     asking.length > 0 && detail === null && !reading && doc.story?.pending
       ? h('p', { class: 'panel-text' }, doc.story.pending)

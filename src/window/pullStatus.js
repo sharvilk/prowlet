@@ -219,13 +219,17 @@ function inLineCard(doc, now, inbox) {
       : h(
           'ul',
           { class: 'line-rows' },
-          next.map((j, i) =>
+          next.map((j) =>
             h(
               'li',
               {},
               h(
                 'a',
-                { class: 'cut', href: pullHref(j.repo, j.number), 'data-key': `line-${i}` },
+                {
+                  class: 'cut',
+                  href: pullHref(j.repo, j.number),
+                  'data-key': `line-${j.repo}#${j.number}`,
+                },
                 j.title || `${j.repo} #${j.number}`,
               ),
               h('span', { class: 'quiet' }, compactDuration(now - Date.parse(j.at))),

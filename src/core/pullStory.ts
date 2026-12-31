@@ -118,10 +118,17 @@ export function reviewLine(
   // the counts are those of the write-up (folded findings once, unsure ones as questions): the owner's notice and
   // the posted Comment say the same numbers
   const keptAll = Object.values(detail.counts).reduce((a, b) => a + b, 0)
-  // only a blocker that stands holds the approval; a refuted one a draft lists does not
-  const blockers = detail.blocking.blocker
-  const notApproved =
-    blockers > 0 && !own ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
+  // only a blocker that stands holds the approval; a refuted one a draft lists does not. A question rated blocker is
+  // said as a question
+  const asked = detail.blockingQuestions.blocker
+  const blockers = detail.blocking.blocker - asked
+  const stopped = [
+    blockers > 0 ? count(blockers, 'blocker', 'blockers') : null,
+    asked > 0 ? count(asked, 'serious question', 'serious questions') : null,
+  ]
+    .filter((x) => x !== null)
+    .join(' and ')
+  const notApproved = stopped !== '' && !own ? `Not approved: ${stopped}` : null
   const findings = count(keptAll, 'finding', 'findings')
   switch (detail.postedKind) {
     case 'approval':
@@ -381,7 +388,9 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
                   withdrawn: other.withdrawn,
                 },
           ),
-    approval: own ? null : approvalSentence(detail.blocking),
+    approval: own
+      ? null
+      : approvalSentence(detail.blocking, detail.blockingQuestions, detail.counts['question'] ?? 0),
     todo: own ? ownTodo(stopSentence) : scan === null ? null : todoOf(scan),
     again:
       sameCommit && onScan

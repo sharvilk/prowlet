@@ -20,6 +20,7 @@ type Render = {
   newSignInRetry(): { take(): boolean; rearm(): void }
   toDom(doc: unknown, node: Node): unknown
   nothingShown(last: { hash: string } | null, hash: string): boolean
+  heldMove(moves: number[]): number
   newScrollMemory(): {
     leave(hash: string, top: number): void
     arrive(hash: string, state: unknown): number
@@ -323,6 +324,27 @@ describe('where a list was left', () => {
     assert.equal(memory.arrive('#/backlog', null), 0)
     assert.equal(memory.arrive('#/usage', { seen: true }), 0)
   })
+})
+
+describe('what is read, over a redraw', () => {
+  const cases: [string, number[], number][] = [
+    ['nothing in view is still there', [], 0],
+    ['a row came in above', [44, 44, 44], 44],
+    ['a row above went away', [-44, -44, -44], -44],
+    ['only one row is still there', [44], 44],
+    ['a group opened under the topmost row', [0, 206, 206], 0],
+    ['a group closed under the topmost row', [0, -206, -206], 0],
+    ['a row went away right after the topmost one', [0, -44, -44, -44], 0],
+    ['the topmost row went to another place, the others stayed', [-300, 0, 0], 0],
+    ['the topmost row went to another place, and one came in above the others', [-300, 44, 44], 44],
+    ['two rows changed places', [44, -44, 0, 0], 0],
+    ['the topmost moved and no two moved alike', [30, 80], 30],
+  ]
+  for (const [what, moves, by] of cases) {
+    it(`scrolls by ${by} when ${what}`, () => {
+      assert.equal(render.heldMove(moves), by)
+    })
+  }
 })
 
 describe('a review under way when the service stops', () => {

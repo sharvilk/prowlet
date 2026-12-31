@@ -41,7 +41,15 @@ const WIDE = [
 const NARROW = [860, 700] as const
 
 type Box = { x: number; y: number; w: number; bottom: number }
-type Frame = { strip: (Box & { h: number }) | null; main: Box | null; side: Box | null }
+type Frame = {
+  strip: (Box & { h: number }) | null
+  main: Box | null
+  side: Box | null
+  /** Home says something is off over its two columns, which the flows before this one may leave it doing. */
+  banner: boolean
+  /** The screen holds more than the window shows, so its card ends below the foot. */
+  scrolls: boolean
+}
 
 /**
  * The three parts as they are drawn. The main column may hold more cards than one: it starts where its first starts,
@@ -57,7 +65,10 @@ const MEASURE = `(() => {
     main = box(column.firstElementChild)
     main.bottom = Math.min(column.lastElementChild.getBoundingClientRect().bottom, column.getBoundingClientRect().bottom)
   }
-  return { strip: strip && box(strip), main, side: side && box(side) }
+  const page = document.getElementById('screen')
+  const scrolls = page.scrollHeight > page.clientHeight + 1
+  const banner = document.querySelector('#screen .hm-banner') !== null
+  return { strip: strip && box(strip), main, side: side && box(side), banner, scrolls }
 })()`
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
@@ -98,15 +109,18 @@ async function moved(page: Page, width: number): Promise<string[]> {
         out.push(`${to}: the side column starts at ${frame.side.y}, over the card`)
       continue
     }
-    foot ??= frame.main.bottom
-    if (!near(frame.main.bottom, foot))
-      out.push(`${to}: the card ends at ${frame.main.bottom}, not ${foot}`)
+    if (!frame.scrolls) {
+      foot ??= frame.main.bottom
+      if (!near(frame.main.bottom, foot))
+        out.push(`${to}: the card ends at ${frame.main.bottom}, not ${foot}`)
+    }
     if (first === null) {
       first = frame
       continue
     }
-    // at 1000 wide Home's strip may be two rows high, which moves what stands under it down
-    const lower = to === '#/' && width <= 1000
+    // at 1000 wide Home's strip may be two rows high, and its banner stands over the columns: either moves what stands
+    // under it down
+    const lower = to === '#/' && (width <= 1000 || frame.banner)
     for (const part of ['strip', 'main', 'side'] as const) {
       const places = lower && part !== 'strip' ? (['x', 'w'] as const) : (['x', 'y', 'w'] as const)
       const want = first[part] as Box

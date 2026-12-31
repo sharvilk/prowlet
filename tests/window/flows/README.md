@@ -182,3 +182,9 @@ what `layout.ts` looks for: spills, cuts, overlaps, text off the window and text
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
 same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
 pixels; headless Chrome does not show the operating system's own focus or notification surfaces.
+
+## The scroll rule
+
+`scrollFlows.ts` checks that the page's main part is the only thing that scrolls, over `scrollSeed.ts`, a day with more
+of everything than any window shows, on its own server. Each screen and state is opened at five window sizes; each
+problem is one printed line naming the size, the screen and the element.

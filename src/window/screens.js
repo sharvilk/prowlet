@@ -396,12 +396,7 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
           checks,
           shown.length === 0
             ? emptyList('Nothing here matches these filters.')
-            : h(
-                'div',
-                // another filter is another list, which starts at its top
-                { class: 'table-scroll', 'data-scroll': `table-${ui.kind}-${ui.repo ?? 'all'}` },
-                activityTable(doc, now, groups),
-              ),
+            : h('div', { class: 'table-scroll' }, activityTable(doc, now, groups)),
         ],
   )
   return [
@@ -772,7 +767,7 @@ function attemptsCard(doc, now, keys) {
       ? h('p', { class: 'card-line' }, 'No review has run in this period.')
       : h(
           'div',
-          { class: 'table-scroll', 'data-scroll': 'table' },
+          { class: 'table-scroll' },
           h(
             'table',
             { class: 'grid' },
@@ -913,7 +908,7 @@ const repoCard = (repos) =>
       ? h('p', { class: 'card-line' }, 'None listed')
       : h(
           'div',
-          { class: 'table-scroll', 'data-scroll': 'table' },
+          { class: 'table-scroll' },
           h(
             'table',
             { class: 'grid set-repos' },
