@@ -1,7 +1,7 @@
 {
   "name": "prowlet",
   "private": true,
-  "version": "0.1.0-beta.32",
+  "version": "0.1.0-beta.33",
   "description": "Reviews the pull requests that ask for you, with your own Claude Code on your own machine. Drafts, comments or approves, as you decide for each repository.",
   "keywords": [
     "github",

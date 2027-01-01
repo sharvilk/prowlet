@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.33] - 2026-12-31
+
 ### Changed
 
 - A request for changes needs two separate checks to agree. When a review would ask for changes, one more pass checks
